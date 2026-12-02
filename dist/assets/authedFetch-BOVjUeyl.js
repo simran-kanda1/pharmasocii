@@ -1,0 +1,1 @@
+import{E as n}from"./index-BNMMXuSN.js";async function c(a,e={}){const t=new Headers(e.headers||{}),r=n.currentUser;if(r){const s=await r.getIdToken();t.set("Authorization",`Bearer ${s}`)}return fetch(a,{...e,headers:t})}export{c as a};

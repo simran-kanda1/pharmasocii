@@ -1079,47 +1079,32 @@ export default function AdminDashboard() {
       ];
       const allListings: ListingRecord[] = [];
 
-      for (const colName of collectionNames) {
-        try {
+      // All 10 reads run at the same time instead of one after another.
+      const toRows = (snap: any, colName: string) =>
+        snap.docs.map((d: any) => ({ id: d.id, ...d.data(), __col: colName, __path: d.ref.path }));
+      const results = await Promise.all(
+        collectionNames.map(async (colName) => {
+          const [groupRows, rootRows] = await Promise.all([
+            getDocs(collectionGroup(db, colName))
+              .then((snap) => toRows(snap, colName))
+              .catch((e) => {
+                console.warn(`Failed to fetch collectionGroup for ${colName}:`, e);
+                return [] as any[];
+              }),
+            getDocs(collection(db, colName))
+              .then((snap) => toRows(snap, colName))
+              .catch((e) => {
+                console.warn(`Failed to fetch root collection for ${colName}:`, e);
+                return [] as any[];
+              }),
+          ]);
+          // Same merge order as before: root docs win over nested docs with the same id.
           const map = new Map<string, any>();
-
-          // 1. Fetch group subcollections (nested under partners)
-          try {
-            const groupSnap = await getDocs(collectionGroup(db, colName));
-            groupSnap.docs.forEach((d) => {
-              map.set(d.id, {
-                id: d.id,
-                ...d.data(),
-                __col: colName,
-                __path: d.ref.path,
-              });
-            });
-          } catch (e) {
-            console.warn(`Failed to fetch collectionGroup for ${colName}:`, e);
-          }
-
-          // 2. Fetch root collections (global)
-          try {
-            const rootSnap = await getDocs(collection(db, colName));
-            rootSnap.docs.forEach((d) => {
-              map.set(d.id, {
-                id: d.id,
-                ...d.data(),
-                __col: colName,
-                __path: d.ref.path,
-              });
-            });
-          } catch (e) {
-            console.warn(`Failed to fetch root collection for ${colName}:`, e);
-          }
-
-          Array.from(map.values()).forEach((data) => {
-            allListings.push(data as ListingRecord);
-          });
-        } catch (error) {
-          console.error(`Failed to fetch ${colName}:`, error);
-        }
-      }
+          for (const row of [...groupRows, ...rootRows]) map.set(row.id, row);
+          return Array.from(map.values());
+        }),
+      );
+      results.forEach((rows) => rows.forEach((row: any) => allListings.push(row as ListingRecord)));
 
       allListings.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       setListings(allListings);
@@ -1127,7 +1112,10 @@ export default function AdminDashboard() {
     };
 
     fetchListings();
-    const listingsInterval = setInterval(fetchListings, 30000);
+    // Refresh listings every 5 minutes (was every 30 seconds), and skip while the tab is in the background.
+    const listingsInterval = setInterval(() => {
+      if (!document.hidden) fetchListings();
+    }, 5 * 60 * 1000);
 
     const qAudit = query(collection(db, "auditLogs"), orderBy("timestamp", "desc"), limit(5000));
     const unsubAudit = onSnapshot(qAudit, (snap) => {
