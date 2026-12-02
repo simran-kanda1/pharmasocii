@@ -8,20 +8,45 @@ service firebase.storage {
         && firestore.exists(/databases/(default)/documents/adminCollection/$(request.auth.uid));
     }
 
+    function isDelete() {
+      return request.resource == null;
+    }
+
+    function isImageUnder(mb) {
+      return request.resource.size < mb * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpe?g|webp|gif|svg\\+xml)');
+    }
+
+    function isPdfUnder(mb) {
+      return request.resource.size < mb * 1024 * 1024
+        && request.resource.contentType == 'application/pdf';
+    }
+
+    // Partner logos (images) and job description / event agenda PDFs
     match /partners/{partnerId}/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null && (request.auth.uid == partnerId || isAdmin());
+      allow write: if request.auth != null
+        && (request.auth.uid == partnerId || isAdmin())
+        && (isDelete() || isImageUnder(5) || isPdfUnder(10));
     }
 
     // Community post images
     match /community/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      allow write: if request.auth != null
+        && (request.auth.uid == userId || isAdmin())
+        && (isDelete() || isImageUnder(5));
+    }
+
+    // Category featured images (admin > Categories). Previously had no rule, so uploads were denied.
+    match /categories/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() && (isDelete() || isImageUnder(5));
     }
 
     match /admin/settings/{fileName} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isAdmin() && (isDelete() || isImageUnder(5));
     }
   }
 }

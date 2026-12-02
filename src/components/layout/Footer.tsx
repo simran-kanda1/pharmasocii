@@ -1,6 +1,18 @@
 import { Link } from "react-router-dom";
+import { Facebook, Instagram, Linkedin, Mail, Phone, Twitter, Youtube } from "lucide-react";
+import { toExternalUrl, usePlatformSettings } from "@/hooks/usePlatformSettings";
 
 export function Footer() {
+    const settings = usePlatformSettings();
+    const socials = [
+        { key: "linkedin", label: "LinkedIn", Icon: Linkedin, url: toExternalUrl(settings.linkedin) },
+        { key: "twitter", label: "X (Twitter)", Icon: Twitter, url: toExternalUrl(settings.twitter) },
+        { key: "facebook", label: "Facebook", Icon: Facebook, url: toExternalUrl(settings.facebook) },
+        { key: "instagram", label: "Instagram", Icon: Instagram, url: toExternalUrl(settings.instagram) },
+        { key: "youtube", label: "YouTube", Icon: Youtube, url: toExternalUrl(settings.youtube) },
+    ].filter((s) => s.url);
+    const email = (settings.email || "").trim();
+    const phone = (settings.phone || "").trim();
     return (
         <footer className="w-full bg-background/90 pt-16 pb-8">
             <div className="container mx-auto px-4">
@@ -32,7 +44,22 @@ export function Footer() {
                             <li><Link to="/about-us" className="hover:text-primary transition-colors">About</Link></li>
                             <li><Link to="/contact" className="hover:text-primary transition-colors">Contact</Link></li>
                             <li><Link to="/faq" className="hover:text-primary transition-colors">FAQ</Link></li>
+                            {email && (
+                                <li><a href={`mailto:${email}`} className="inline-flex items-center gap-2 hover:text-primary transition-colors"><Mail className="h-4 w-4" />{email}</a></li>
+                            )}
+                            {phone && (
+                                <li><a href={`tel:${phone.replace(/[^+\d]/g, "")}`} className="inline-flex items-center gap-2 hover:text-primary transition-colors"><Phone className="h-4 w-4" />{phone}</a></li>
+                            )}
                         </ul>
+                        {socials.length > 0 && (
+                            <div className="flex items-center gap-3 pt-1">
+                                {socials.map(({ key, label, Icon, url }) => (
+                                    <a key={key} href={url} target="_blank" rel="noopener noreferrer" aria-label={label} className="text-muted-foreground hover:text-primary transition-colors">
+                                        <Icon className="h-5 w-5" />
+                                    </a>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     <div className="space-y-4">

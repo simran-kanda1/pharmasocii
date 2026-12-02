@@ -1841,7 +1841,25 @@ async function createUpgradeTransactionIfMissing({
         .where("sessionId", "==", session.id)
         .limit(1)
         .get();
-    if (!existingUpgradeTxn.empty) return { created: false, reason: "exists" };
+    if (!existingUpgradeTxn.empty) {
+        // Another path may have saved this checkout as a plain payment; mark it as the upgrade it was.
+        const existingDoc = existingUpgradeTxn.docs[0];
+        const existing = existingDoc.data() || {};
+        if (existing.isUpgrade !== true) {
+            const fromId = session.metadata?.previousPlanId || session.metadata?.fromPlanId || session.metadata?.currentPlanId || null;
+            const toId = newPlanId || session.metadata?.newPlanId || existing.planId || null;
+            const label = (id) => String(id || "plan").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+            await existingDoc.ref.set({
+                isUpgrade: true,
+                eventType: "upgrade",
+                ...(fromId ? { previousPlanId: fromId } : {}),
+                ...(toId ? { planId: toId } : {}),
+                description: fromId ? `Plan upgrade: ${label(fromId)} → ${label(toId)} (prorated)` : `Plan upgrade: ${label(toId)} (prorated)`,
+            }, { merge: true });
+            return { created: false, reason: "marked-existing-as-upgrade" };
+        }
+        return { created: false, reason: "exists" };
+    }
 
     let detailSource = null;
     if (listingId && collectionName) {
@@ -2067,9 +2085,63 @@ async function notifyPartnerAfterPaidChange({
 }
 
 const app = express();
-app.use(cors({ origin: true }));
+// Only our own front-ends may call the API from a browser.
+// Override with CORS_ORIGINS="https://a.com,https://b.com" on Render.
+const CORS_ORIGINS = (process.env.CORS_ORIGINS ||
+    "https://pharmasocii.com,https://www.pharmasocii.com,https://orange-bear-967180.hostingersite.com,http://localhost:5173,http://127.0.0.1:5173")
+    .split(",").map((o) => o.trim()).filter(Boolean);
+app.use(cors({
+    origin(origin, cb) {
+        // No Origin header = server-to-server (Stripe webhook, Cloud Scheduler, curl): allowed;
+        // those routes are protected by signatures / secrets / ID tokens instead.
+        if (!origin || CORS_ORIGINS.includes(origin)) return cb(null, true);
+        return cb(null, false);
+    },
+}));
 
 // Stripe webhook requires raw body
+
+/**
+ * Swap a subscription to the upgraded price after the partner paid the upgrade checkout.
+ * Idempotent (webhook + verify-payment can both call it).
+ *
+ * When the billing interval changes (monthly → annual) Stripe resets the cycle and
+ * immediately invoices the FULL new price, even with proration_behavior "none". The
+ * partner already paid for that via the upgrade checkout (annual price minus unused
+ * monthly credit), so we first credit the customer's Stripe balance with the new price.
+ * Stripe's immediate invoice is then paid from that credit instead of charging the card again.
+ */
+async function applyPaidUpgradeToSubscription({ subscriptionId, subscriptionItemId, newPriceId, metadata, sessionId }) {
+    const current = await stripe.subscriptions.retrieve(subscriptionId);
+    const item = current.items?.data?.find((i) => i.id === subscriptionItemId) || current.items?.data?.[0];
+    if (!item) throw new Error("Subscription has no items to upgrade.");
+    if (item.price?.id === newPriceId) return current; // already applied
+
+    const newPrice = await stripe.prices.retrieve(newPriceId);
+    const fromInterval = item.price?.recurring?.interval || null;
+    const toInterval = newPrice.recurring?.interval || null;
+    if (fromInterval && toInterval && fromInterval !== toInterval && newPrice.unit_amount > 0) {
+        const customerId = typeof current.customer === "string" ? current.customer : current.customer?.id;
+        await stripe.customers.createBalanceTransaction(
+            customerId,
+            {
+                amount: -newPrice.unit_amount,
+                currency: newPrice.currency || "usd",
+                description: `Upgrade to ${toInterval}ly plan already paid at checkout${sessionId ? ` (${sessionId})` : ""}`,
+                metadata: { upgradeSessionId: sessionId || "", subscriptionId },
+            },
+            { idempotencyKey: `upgrade-interval-credit-${sessionId || subscriptionId}-${newPriceId}` },
+        );
+        console.log(`   ✓ Credited ${newPrice.unit_amount} to ${customerId} for interval change ${fromInterval}→${toInterval}`);
+    }
+
+    return stripe.subscriptions.update(subscriptionId, {
+        items: [{ id: item.id, price: newPriceId }],
+        proration_behavior: "none",
+        metadata,
+    });
+}
+
 app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, res) => {
     console.log("🔔 Webhook endpoint hit!");
     console.log("   Headers:", JSON.stringify(req.headers["stripe-signature"]?.substring(0, 50) + "..."));
@@ -2155,9 +2227,11 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                     break;
                 }
 
-                const upgradedSubscription = await stripe.subscriptions.update(subId, {
-                    items: [{ id: subscriptionItemId, price: newPriceId }],
-                    proration_behavior: "none",
+                const upgradedSubscription = await applyPaidUpgradeToSubscription({
+                    subscriptionId: subId,
+                    subscriptionItemId,
+                    newPriceId,
+                    sessionId: session.id,
                     metadata: {
                         partnerId,
                         planId: newPlanId,
@@ -2919,7 +2993,7 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                         listingTitle: detailSource?.eventName || detailSource?.jobTitle || detailSource?.title || detailSource?.businessName || null,
                         businessName: detailSource?.businessName || "",
                         customerEmail: invoice.customer_email || detailSource?.primaryEmail || "",
-                        eventType: invoice.billing_reason === "subscription_cycle" ? "renewal" : "initial",
+                        eventType: invoice.billing_reason === "subscription_cycle" ? "renewal" : invoice.billing_reason === "subscription_update" ? "upgrade" : "initial",
                         billingReason: invoice.billing_reason || null,
                         invoiceId: invoice.id,
                         stripeInvoiceId: invoice.id,
@@ -2933,7 +3007,12 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
             }
 
             // Renewal only. The first checkout invoice can still be retried inside Checkout.
-            if (subscriptionId && invoice.billing_reason === "subscription_cycle") {
+            // Stripe retries a failed renewal (Smart Retries / dunning settings). Only end access once
+            // Stripe has no further attempt scheduled; one declined card shouldn't kill a paid plan.
+            if (subscriptionId && invoice.billing_reason === "subscription_cycle" && invoice.next_payment_attempt) {
+                console.log(`   ↻ Renewal failed (attempt ${invoice.attempt_count || 1}); Stripe retries at ${new Date(invoice.next_payment_attempt * 1000).toISOString()}. Access kept for now.`);
+            }
+            if (subscriptionId && invoice.billing_reason === "subscription_cycle" && !invoice.next_payment_attempt) {
                 try {
                     await endFailedRenewalAccess(subscriptionId, invoice);
                 } catch (failedRenewalErr) {
@@ -2999,6 +3078,88 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
 });
 
 app.use(express.json());
+
+// ─── Auth ───
+// Every partner-facing billing endpoint requires a Firebase ID token
+// (Authorization: Bearer <token>) and may only act on the caller's own partner account.
+async function resolveAuthUser(req) {
+    const header = String(req.headers.authorization || "");
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    if (!token) return null;
+    try {
+        const decoded = await admin.auth().verifyIdToken(token);
+        const adminDoc = await db.collection("adminCollection").doc(decoded.uid).get();
+        return { uid: decoded.uid, email: decoded.email || "", isAdmin: adminDoc.exists };
+    } catch (e) {
+        console.warn("[auth] invalid ID token:", e.message);
+        return null;
+    }
+}
+
+function requireAuth(req, res, next) {
+    resolveAuthUser(req).then((user) => {
+        if (!user) return res.status(401).json({ error: "Please sign in again." });
+        req.authUser = user;
+        next();
+    }).catch(next);
+}
+
+function requireAdmin(req, res, next) {
+    resolveAuthUser(req).then((user) => {
+        if (!user) return res.status(401).json({ error: "Unauthorized" });
+        if (!user.isAdmin) return res.status(403).json({ error: "Admins only" });
+        req.authUser = user;
+        next();
+    }).catch(next);
+}
+
+/** Admin endpoints that cron jobs may also call with x-cron-secret. */
+function requireAdminOrCron(req, res, next) {
+    const expected = process.env.CRON_SECRET;
+    if (expected && req.headers["x-cron-secret"] === expected) return next();
+    return requireAdmin(req, res, next);
+}
+
+/** body.partnerId (if present) must be the caller, unless the caller is an admin. */
+function requireSelfPartner(req, res, next) {
+    const partnerId = String(req.body?.partnerId || "").trim();
+    if (req.authUser?.isAdmin) return next();
+    if (partnerId && partnerId !== req.authUser?.uid) {
+        return res.status(403).json({ error: "You can only manage your own account." });
+    }
+    if (!partnerId && req.body && typeof req.body === "object") req.body.partnerId = req.authUser.uid;
+    next();
+}
+
+/** body.subscriptionId (if present) must belong to the caller's Stripe customer. */
+async function requireOwnSubscription(req, res, next) {
+    try {
+        if (req.authUser?.isAdmin) return next();
+        const subId = toStripeSubscriptionId(req.body?.subscriptionId);
+        if (!subId) return next();
+        const sub = await stripe.subscriptions.retrieve(subId);
+        const partnerSnap = await db.collection("partnersCollection").doc(req.authUser.uid).get();
+        const customerId = toStripeCustomerId(partnerSnap.data()?.stripeCustomerId);
+        const subCustomer = typeof sub.customer === "string" ? sub.customer : sub.customer?.id;
+        if (sub.metadata?.partnerId === req.authUser.uid || (customerId && subCustomer === customerId)) return next();
+        return res.status(403).json({ error: "That subscription is not on your account." });
+    } catch (e) {
+        console.warn("[auth] subscription ownership check failed:", e.message);
+        return res.status(400).json({ error: "Could not verify that subscription." });
+    }
+}
+
+const partnerBillingAuth = [requireAuth, requireSelfPartner];
+app.use(
+    ["/api/create-checkout-session", "/api/create-feature-checkout", "/api/cancel-plan", "/api/sync-partner-billing"],
+    partnerBillingAuth,
+);
+app.use(["/api/upgrade-subscription", "/api/cancel-subscription"], [...partnerBillingAuth, requireOwnSubscription]);
+app.use(
+    ["/api/advance-test-billing", "/api/sync-all-test-billing", "/api/backfill-upgrade-transactions"],
+    requireAdminOrCron,
+);
+app.use(["/api/admin/contact-config"], requireAdmin);
 
 // ─── Plan → price in cents ───
 let PLAN_PRICES = {
@@ -4698,6 +4859,47 @@ function isStripeSubscriptionBillingLive(status) {
  * Keep Firestore plan + listing dates aligned with Stripe subscription auto-renewal.
  * Used by webhooks, cron, and dashboard refresh when invoice.paid is missed.
  */
+/**
+ * Plans whose Stripe subscription is gone: keep access until the paid period ends,
+ * then end the plan and turn its listing off (unless another live plan covers it).
+ */
+async function endPlansForMissingSubscription(subId) {
+    const now = Date.now();
+    const planSnap = await db.collectionGroup("planCollection").where("stripeSubscriptionId", "==", subId).get();
+    let updatedPlans = 0;
+    let updatedListings = 0;
+    for (const planDoc of planSnap.docs) {
+        const plan = planDoc.data() || {};
+        if (plan.active === false) continue;
+        const endRaw = plan.billingPeriodEnd;
+        const endMs = endRaw?.toMillis ? endRaw.toMillis() : (endRaw?.seconds ? endRaw.seconds * 1000 : (endRaw ? new Date(endRaw).getTime() : 0));
+        if (endMs && endMs > now) {
+            await planDoc.ref.set({ cancelAtPeriodEnd: true, stripeSubscriptionStatus: "missing" }, { merge: true });
+            updatedPlans += 1;
+            continue;
+        }
+        await planDoc.ref.set({
+            active: false,
+            status: "Ended",
+            cancelAtPeriodEnd: true,
+            stripeSubscriptionStatus: "missing",
+            expiredAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        updatedPlans += 1;
+        const partnerId = partnerIdFromPartnersPlanRef(planDoc.ref);
+        if (!partnerId || !plan.listingId || !plan.collectionName) continue;
+        if (await listingHasAnotherLivePlan(partnerId, plan.listingId, plan.collectionName, planDoc.id)) continue;
+        await applyListingPatchEverywhere(partnerId, plan.collectionName, plan.listingId, {
+            ...listingSpotlightClearPatch(),
+            active: false,
+            status: "Expired",
+        });
+        updatedListings += 1;
+    }
+    console.log(`   ⚠ Stripe subscription ${subId} missing: ${updatedPlans} plan(s), ${updatedListings} listing(s) updated.`);
+    return { updatedPlans, updatedListings, subscriptionId: subId, status: "missing" };
+}
+
 async function syncPlansAndListingsFromStripeSubscription(subscriptionInput, options = {}) {
     const subId = toStripeSubscriptionId(subscriptionInput?.id || subscriptionInput);
     if (!subId) return { updatedPlans: 0, updatedListings: 0, subscriptionId: null };
@@ -4728,6 +4930,11 @@ async function syncPlansAndListingsFromStripeSubscription(subscriptionInput, opt
         try {
             subscription = await stripe.subscriptions.retrieve(subId);
         } catch (err) {
+            if (stripeResourceMissing(err) || /No such subscription/i.test(String(err?.message || ""))) {
+                // Subscription no longer exists in Stripe (deleted, or its test clock was auto-deleted
+                // after 30 days). It can never renew, so stop showing the plan as live.
+                return endPlansForMissingSubscription(subId);
+            }
             console.warn("syncPlansAndListingsFromStripeSubscription:", err?.message || err);
             return { updatedPlans: 0, updatedListings: 0, subscriptionId: subId, error: err?.message || "retrieve failed" };
         }
@@ -5669,7 +5876,8 @@ async function processSubscriptionInvoicePaid(invoice, options = {}) {
         group: primaryPlanContext?.group || null,
         listingId: primaryPlanContext?.listingId || null,
         collectionName: primaryPlanContext?.collectionName || null,
-        description: billingReason === "subscription_cycle" ? "Plan renewal" : `Subscription payment (${billingReason})`,
+        description: billingReason === "subscription_cycle" ? "Plan renewal" : billingReason === "subscription_update" ? "Plan upgrade (prorated)" : `Subscription payment (${billingReason})`,
+        ...(billingReason === "subscription_update" ? { eventType: "upgrade", isUpgrade: true } : {}),
         billingReason,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         invoiceId: invoice.id,
@@ -5685,6 +5893,12 @@ async function processSubscriptionInvoicePaid(invoice, options = {}) {
         companyRepresentatives: detailSource?.companyRepresentatives || []
     };
 
+    // A plan change whose invoice was fully covered by account credit (e.g. monthly → annual,
+    // already paid through the upgrade checkout) is not a new payment: don't log a $0 transaction.
+    if (billingReason === "subscription_update" && !(invoice.amount_paid > 0)) {
+        console.log(`   ℹ Upgrade invoice ${invoice.id} covered by credit; no transaction recorded.`);
+        return;
+    }
     await db.collection("transactionsCollection").add(renewalTransaction);
     console.log(`   ✓ Renewal transaction recorded for invoice ${invoice.id}`);
 
@@ -7797,7 +8011,11 @@ app.post("/api/cancel-plan", async (req, res) => {
                         });
                     }
                 } catch (stripeErr) {
-                    console.warn("   ⚠ Could not set Stripe spotlight cancel_at_period_end:", stripeErr?.message || stripeErr);
+                    // Don't mark the feature as cancelled locally if Stripe will keep charging for it.
+                    console.error("   ✗ Could not set Stripe spotlight cancel_at_period_end:", stripeErr?.message || stripeErr);
+                    return res.status(502).json({
+                        error: "We couldn't cancel the feature with our payment provider. Nothing was changed. Please try again or contact support.",
+                    });
                 }
             } else if (spotlightCtx.featureSubId && (spotlightCtx.featureSubId === planSubId || spotlightCtx.featureSubId === listingPlanSubId)) {
                 console.warn(
@@ -8167,9 +8385,11 @@ app.post("/api/verify-payment", async (req, res) => {
             }
             const upgradedSubscription = alreadyUpgraded
                 ? currentSubscription
-                : await stripe.subscriptions.update(upgradeSubId, {
-                    items: [{ id: itemIdToUpdate, price: newPriceId }],
-                    proration_behavior: "none",
+                : await applyPaidUpgradeToSubscription({
+                    subscriptionId: upgradeSubId,
+                    subscriptionItemId: itemIdToUpdate,
+                    newPriceId,
+                    sessionId: session.id,
                     metadata: {
                         partnerId,
                         planId: newPlanId,
@@ -8656,20 +8876,8 @@ app.get("/api/contact-config", async (req, res) => {
 });
 
 app.post("/api/admin/contact-config", async (req, res) => {
+    // Admin check happens in requireAdmin middleware above.
     try {
-        const idToken = req.headers.authorization?.split("Bearer ")[1];
-        if (idToken) {
-            try {
-                const decodedToken = await admin.auth().verifyIdToken(idToken);
-                const adminDoc = await db.collection("adminCollection").doc(decodedToken.uid).get();
-                if (!adminDoc.exists) {
-                    console.warn("UID not in adminCollection:", decodedToken.uid);
-                }
-            } catch (authErr) {
-                console.warn("Token verification notice:", authErr.message);
-            }
-        }
-
         const {
             headline,
             subtitle,

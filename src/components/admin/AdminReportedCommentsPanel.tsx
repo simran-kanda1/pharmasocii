@@ -40,11 +40,20 @@ export function AdminReportedCommentsPanel() {
 
   const load = async () => {
     setLoading(true);
+    setMsg("");
     try {
-      setRows(await loadReportedComments());
+      // Never leave the table stuck on "Loading…": give up after 20s and say so.
+      const timeout = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("timeout")), 20000),
+      );
+      setRows(await Promise.race([loadReportedComments(), timeout]));
     } catch (e) {
       console.error(e);
-      setMsg("Could not load reported comments.");
+      setMsg(
+        e instanceof Error && e.message === "timeout"
+          ? "Reported comments are taking too long to load. Click Refresh to try again."
+          : "Could not load reported comments.",
+      );
     } finally {
       setLoading(false);
     }

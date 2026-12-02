@@ -1,33 +1,36 @@
-import { Routes, Route, useLocation } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { Routes, Route, useLocation, Link } from "react-router-dom";
 import Navbar from "./components/layout/Navbar";
 import { Footer } from "./components/layout/Footer";
 import { CookieConsentBanner } from "./components/layout/CookieConsentBanner";
 import Home from "./pages/Home";
-import AllCategories from "./pages/AllCategories";
-import Login from "./pages/Login";
-import MemberLogin from "./pages/MemberLogin";
-import PartnerRegister from "./pages/PartnerRegister";
-import CompleteProfile from "./pages/CompleteProfile";
-import AdminLogin from "./pages/admin/AdminLogin";
-import AdminDashboard from "./pages/admin/AdminDashboard";
-import PartnerDashboard from "./pages/partner/Dashboard";
-import ListingDetail from "./pages/ListingDetail";
-import AddListing from "./pages/partner/AddListing";
-import AboutUs from "./pages/AboutUs";
-import FAQ from "./pages/FAQ";
-import ContactUs from "./pages/ContactUs";
-import CommunityFeed from "./pages/community/CommunityFeed";
-import CommunityPostDetail from "./pages/community/CommunityPostDetail";
-import NewCommunityPost from "./pages/community/NewCommunityPost";
-import MemberRegister from "./pages/MemberRegister";
-import MemberDashboard from "./pages/member/MemberDashboard";
-import MemberCommunitySetup from "./pages/member/MemberCommunitySetup";
-import MemberForgotPassword from "./pages/member/MemberForgotPassword";
-import TermsOfUse from "./pages/TermsOfUse";
-import CommunityGuidelines from "./pages/CommunityGuidelines";
-import PrivacyPolicy from "./pages/PrivacyPolicy";
-import Plans from "./pages/Plans";
-import AuthAction from "./pages/AuthAction";
+
+// Route-level code splitting: each page loads only when visited (Home stays in the main bundle).
+const AllCategories = lazy(() => import("./pages/AllCategories"));
+const Login = lazy(() => import("./pages/Login"));
+const MemberLogin = lazy(() => import("./pages/MemberLogin"));
+const PartnerRegister = lazy(() => import("./pages/PartnerRegister"));
+const CompleteProfile = lazy(() => import("./pages/CompleteProfile"));
+const AdminLogin = lazy(() => import("./pages/admin/AdminLogin"));
+const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
+const PartnerDashboard = lazy(() => import("./pages/partner/Dashboard"));
+const ListingDetail = lazy(() => import("./pages/ListingDetail"));
+const AddListing = lazy(() => import("./pages/partner/AddListing"));
+const AboutUs = lazy(() => import("./pages/AboutUs"));
+const FAQ = lazy(() => import("./pages/FAQ"));
+const ContactUs = lazy(() => import("./pages/ContactUs"));
+const CommunityFeed = lazy(() => import("./pages/community/CommunityFeed"));
+const CommunityPostDetail = lazy(() => import("./pages/community/CommunityPostDetail"));
+const NewCommunityPost = lazy(() => import("./pages/community/NewCommunityPost"));
+const MemberRegister = lazy(() => import("./pages/MemberRegister"));
+const MemberDashboard = lazy(() => import("./pages/member/MemberDashboard"));
+const MemberCommunitySetup = lazy(() => import("./pages/member/MemberCommunitySetup"));
+const MemberForgotPassword = lazy(() => import("./pages/member/MemberForgotPassword"));
+const TermsOfUse = lazy(() => import("./pages/TermsOfUse"));
+const CommunityGuidelines = lazy(() => import("./pages/CommunityGuidelines"));
+const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
+const Plans = lazy(() => import("./pages/Plans"));
+const AuthAction = lazy(() => import("./pages/AuthAction"));
 
 function AppLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -44,9 +47,30 @@ function AppLayout({ children }: { children: React.ReactNode }) {
   );
 }
 
+function PageFallback() {
+  return (
+    <div className="flex min-h-[50vh] flex-1 items-center justify-center" role="status" aria-live="polite">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      <span className="sr-only">Loading…</span>
+    </div>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-24 text-center">
+      <p className="text-sm font-semibold text-primary">404</p>
+      <h1 className="text-3xl font-bold tracking-tight text-foreground">Page not found</h1>
+      <p className="max-w-md text-muted-foreground">The page you're looking for doesn't exist or has moved.</p>
+      <Link to="/" className="mt-2 inline-flex items-center rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90">Back to home</Link>
+    </div>
+  );
+}
+
 function App() {
   return (
     <>
+      <Suspense fallback={<PageFallback />}>
       <Routes>
         {/* Admin specific flows - NO layout, standalone pages */}
         <Route path="/admin" element={<AdminLogin />} />
@@ -96,8 +120,9 @@ function App() {
         <Route path="/partner/consulting/new" element={<AppLayout><AddListing /></AppLayout>} />
 
         {/* Catch-all */}
-        <Route path="*" element={<AppLayout><div className="flex-1 flex items-center justify-center text-4xl font-bold p-24">Coming Soon.</div></AppLayout>} />
+        <Route path="*" element={<AppLayout><NotFound /></AppLayout>} />
       </Routes>
+      </Suspense>
       <CookieConsentBanner />
     </>
   );

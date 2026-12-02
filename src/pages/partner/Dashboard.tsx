@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { authedFetch } from "@/lib/authedFetch";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
 import { useNavigate } from "react-router-dom";
 import { auth, db } from "@/firebase";
 import { doc, getDoc, updateDoc, deleteDoc, collection, query, onSnapshot, where, writeBatch, getDocs } from "firebase/firestore";
@@ -29,7 +31,7 @@ import {
     PlusCircle, Save, CheckCircle2,
     Clock, ChevronDown, ChevronRight, UploadCloud, Eye, EyeOff,
     CreditCard, Star, Crown, Check, X, Calendar,
-    Edit3, Globe, Tag, Search, Trash2
+    Edit3, Globe, Tag, Search, Trash2, Menu
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -597,6 +599,8 @@ export default function Dashboard() {
     const [offerings, setOfferings] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState<TabType>("dashboard");
+    const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    useEffect(() => { setMobileNavOpen(false); }, [activeTab]);
     const [transactions, setTransactions] = useState<any[]>([]);
     const [transactionDetailRow, setTransactionDetailRow] = useState<PartnerTransactionRow | null>(null);
     const [txnSearch, setTxnSearch] = useState("");
@@ -654,32 +658,7 @@ export default function Dashboard() {
                 }
             }
 
-            // Also auto-heal spotlight addon synchronization on the listing document
-            const activeFeat = partnerFeatures.find(
-                (f) => f.listingId === offering.id && f.active !== false && !f.cancelPending && f.featureId
-            );
-            if (activeFeat && activeFeat.featureId && (offering.selectedAddon !== activeFeat.featureId || !offering.isFeatured)) {
-                try {
-                    const spotlightPatch: Record<string, any> = {
-                        selectedAddon: activeFeat.featureId,
-                        featuredPlacement: activeFeat.featureId,
-                        isFeatured: true,
-                        ...(activeFeat.accessThrough ? { featureSpotlightPaidThrough: activeFeat.accessThrough } : {}),
-                        ...(activeFeat.billingPeriodStart ? { featureSpotlightBillingPeriodStart: activeFeat.billingPeriodStart } : {}),
-                        ...(activeFeat.stripeSubscriptionId ? { featureSpotlightStripeSubscriptionId: activeFeat.stripeSubscriptionId } : {}),
-                    };
-                    if (source === "partner" || col === "businessOfferingsCollection") {
-                        await updateDoc(doc(db, "partnersCollection", auth.currentUser!.uid, col, offering.id), spotlightPatch);
-                    } else {
-                        await updateDoc(doc(db, col, offering.id), spotlightPatch);
-                    }
-                    setOfferings((prev) =>
-                        prev.map((o) => (o.id === offering.id ? { ...o, ...spotlightPatch } : o))
-                    );
-                } catch (e) {
-                    console.warn("Error auto-healing listing spotlight:", e);
-                }
-            }
+            // Spotlight flags on the listing are written by the billing server only (Firestore rules block partner writes).
         });
     }, [activePlans, offerings, partnerFeatures]);
 
@@ -984,7 +963,7 @@ export default function Dashboard() {
 
             console.log("Verifying payment for session:", sessionId);
             // Use our central API verification endpoint
-            fetch(`${API_BASE_URL}/api/verify-payment`, {
+            authedFetch(`${API_BASE_URL}/api/verify-payment`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ sessionId })
@@ -1011,7 +990,7 @@ export default function Dashboard() {
         const featureStatus = params.get("feature");
         if (featureStatus === "success" && sessionId && !sessionStorage.getItem(processedKey)) {
             sessionStorage.setItem(processedKey, "true");
-            fetch(`${API_BASE_URL}/api/verify-payment`, {
+            authedFetch(`${API_BASE_URL}/api/verify-payment`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ sessionId }),
@@ -1049,7 +1028,7 @@ export default function Dashboard() {
                     setPartnerData(data);
 
                     // Refresh renewal dates from Stripe so auto-renewed subs stay active in the dashboard.
-                    fetch(`${API_BASE_URL}/api/sync-partner-billing`, {
+                    authedFetch(`${API_BASE_URL}/api/sync-partner-billing`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ partnerId: user.uid, processInvoices: true }),
@@ -1183,26 +1162,9 @@ export default function Dashboard() {
                     onSnapshot(
                         plansQ,
                         (snap) => {
-                            const now = Date.now();
                             const loadedPlans = snap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-                            loadedPlans.forEach(async (plan: any) => {
-                                if (plan.isTrial && plan.active !== false && plan.billingPeriodEnd) {
-                                    const endMs = typeof plan.billingPeriodEnd.toMillis === 'function'
-                                        ? plan.billingPeriodEnd.toMillis()
-                                        : (plan.billingPeriodEnd.seconds ? plan.billingPeriodEnd.seconds * 1000 : new Date(plan.billingPeriodEnd).getTime());
-                                    
-                                    if (endMs < now) {
-                                        try {
-                                            const planRef = doc(db, "partnersCollection", user.uid, "planCollection", plan.id);
-                                            await updateDoc(planRef, { active: false });
-                                            console.log(`Auto-cancelled expired trial plan ${plan.id}`);
-                                        } catch (e) {
-                                            console.error("Error auto-cancelling expired trial plan:", e);
-                                        }
-                                    }
-                                }
-                            });
+                            // Trial/admin-grant expiry runs server-side (expireAdminGrantedAccess Cloud Function).
 
                             setActivePlans(loadedPlans.sort((a: any, b: any) => (b.startDate?.seconds || 0) - (a.startDate?.seconds || 0)));
                         },
@@ -1338,7 +1300,7 @@ export default function Dashboard() {
                 return;
             }
 
-            const resp = await fetch(`${API_BASE_URL}/api/create-checkout-session`, {
+            const resp = await authedFetch(`${API_BASE_URL}/api/create-checkout-session`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -1517,6 +1479,8 @@ export default function Dashboard() {
                     billingEmailAddress: (profileForm.billingEmail || "").trim(),
                     VAT_ABN_EIN_businessId: (profileForm.businessId || "").trim(),
                     companyLogoUrl: finalLogoUrl,
+                    // Older partner docs still have a legacy logoUrl; keep it in sync.
+                    ...(finalLogoUrl ? { logoUrl: finalLogoUrl } : {}),
                 });
 
                 const newBusinessName = (profileForm.companyName || "").trim();
@@ -1526,6 +1490,9 @@ export default function Dashboard() {
                     businessAddress: profileForm.businessAddress,
                     businessCountry: profileForm.businessCountry || "",
                     companyLogoUrl: finalLogoUrl,
+                    // Listings keep their own copy of these, and listing pages read the listing's copy first.
+                    companyWebsite: (profileForm.companyWebsite || "").trim(),
+                    ...(finalLogoUrl ? { logoUrl: finalLogoUrl } : {}),
                     updatedAt: new Date(),
                 };
                 if (auth.currentUser) {
@@ -1758,7 +1725,7 @@ export default function Dashboard() {
                     );
                 }
                 const origin = window.location.origin;
-                const resp = await fetch(`${API_BASE_URL}/api/create-feature-checkout`, {
+                const resp = await authedFetch(`${API_BASE_URL}/api/create-feature-checkout`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -1837,7 +1804,7 @@ export default function Dashboard() {
                 planSubscriptionId = null;
             }
         }
-        const resp = await fetch(`${API_BASE_URL}/api/upgrade-subscription`, {
+        const resp = await authedFetch(`${API_BASE_URL}/api/upgrade-subscription`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -2169,7 +2136,7 @@ export default function Dashboard() {
                     window.location.reload();
                     return;
                 }
-                const response = await fetch(`${API_BASE_URL}/api/cancel-plan`, {
+                const response = await authedFetch(`${API_BASE_URL}/api/cancel-plan`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -2209,7 +2176,7 @@ export default function Dashboard() {
                 }
 
                 if (cancelScope === "feature" && payload?.cancelledFeature === false) {
-                    console.warn("Feature cancellation succeeded without cancelledFeature flag.");
+                    throw new Error("The feature add-on could not be cancelled. Nothing was changed. Please try again or contact support.");
                 }
 
                 const successText =
@@ -2246,7 +2213,7 @@ export default function Dashboard() {
                     );
                 }
                 const origin = window.location.origin;
-                const resp = await fetch(`${API_BASE_URL}/api/create-feature-checkout`, {
+                const resp = await authedFetch(`${API_BASE_URL}/api/create-feature-checkout`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -2431,8 +2398,12 @@ export default function Dashboard() {
 
     return (
         <div className="min-h-screen w-full bg-background flex">
+            {/* Mobile nav overlay */}
+            {mobileNavOpen && (
+                <div className="fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setMobileNavOpen(false)} aria-hidden="true" />
+            )}
             {/* Sidebar */}
-            <aside className="w-[220px] bg-[#1e293b] flex flex-col shrink-0 fixed top-0 left-0 bottom-0 z-30">
+            <aside className={`w-[220px] bg-[#1e293b] flex flex-col shrink-0 fixed top-0 left-0 bottom-0 z-50 lg:z-30 transition-transform duration-200 lg:translate-x-0 ${mobileNavOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"}`}>
                 <nav className="flex-1 py-6">
                     {sidebarItems.map((item) => {
                         const Icon = item.icon;
@@ -2452,9 +2423,12 @@ export default function Dashboard() {
             </aside>
 
             {/* Main Content */}
-            <main className="flex-1 ml-[220px] overflow-y-auto min-h-screen">
+            <main className="flex-1 min-w-0 lg:ml-[220px] overflow-y-auto min-h-screen">
                 {/* Top Bar */}
-                <div className="sticky top-0 z-20 bg-background/80 backdrop-blur-md border-b border-foreground/10 px-8 py-3 flex items-center justify-end">
+                <div className="sticky top-0 z-20 bg-background/80 backdrop-blur-md border-b border-foreground/10 px-4 lg:px-8 py-3 flex items-center justify-between lg:justify-end">
+                    <button type="button" onClick={() => setMobileNavOpen(true)} className="lg:hidden -ml-1 p-2 rounded-md text-foreground hover:bg-foreground/5" aria-label="Open menu">
+                        <Menu className="h-5 w-5" />
+                    </button>
                     <div className="text-sm text-foreground">
                         <span>{displayName}</span>
                     </div>
@@ -2661,7 +2635,7 @@ export default function Dashboard() {
                 )}
 
                 {/* Content Area */}
-                <div className="p-8 md:p-10">
+                <div className="p-4 sm:p-6 lg:p-10">
                     {activeTab === "dashboard" && renderDashboard()}
                     {activeTab === "profile" && renderProfile()}
                     {activeTab === "password" && renderChangePassword()}
@@ -2686,7 +2660,15 @@ export default function Dashboard() {
                 : null;
             const displayPeriodStart = nonpayment?.paidStart || periodStart;
             const displayPeriodEnd = nonpayment?.paidEnd || periodEnd;
-            const lastPaidDay = getInclusivePeriodLastDay(displayPeriodEnd);
+            // A past plan can end before its paid period does (upgrade, admin cancel, nonpayment):
+            // show the date access actually ended, not the original billing period end.
+            const actualEndedAt = isPast
+                ? toDateValue(plan.expiredAt) || toDateValue(plan.endedAt) || toDateValue(plan.deactivatedAt)
+                : null;
+            const lastPaidDay =
+                actualEndedAt && (!displayPeriodEnd || actualEndedAt.getTime() < displayPeriodEnd.getTime())
+                    ? actualEndedAt
+                    : getInclusivePeriodLastDay(displayPeriodEnd);
             const cancelledAt = toDateValue(plan.cancelledAt);
             const linkedListing = getLinkedListingForPlan(plan);
             const spotlightRenewalPending = isSpotlightRenewalPending(linkedListing);
@@ -4595,8 +4577,8 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                 </div>
                                 <div className="md:col-span-2">
                                     <Label>Event Profile <span className="text-blue-500">*</span></Label>
-                                    <Textarea value={eventProfile} onChange={(e) => setEventProfile(e.target.value.slice(0, 500))} className="bg-foreground/5 border-foreground/10 mt-1 min-h-[80px]" />
-                                    <p className={`text-xs text-right mt-1 ${eventProfile.length >= 500 ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{eventProfile.length}/500</p>
+                                    <Textarea value={eventProfile} onChange={(e) => setEventProfile(clampAtWord(e.target.value))} className="bg-foreground/5 border-foreground/10 mt-1 min-h-[80px]" />
+                                    <p className={`text-xs text-right mt-1 ${limitCounterClass(eventProfile.length)}`}>{eventProfile.length}/{LISTING_DESCRIPTION_MAX}{eventProfile.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
                                 </div>
                             </div>
                         </div>
@@ -4612,8 +4594,8 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                 </div>
                                 <div className="md:col-span-2">
                                     <Label>Job Summary <span className="text-blue-500">*</span></Label>
-                                    <Textarea value={jobSummary} onChange={(e) => setJobSummary(e.target.value.slice(0, 500))} className="bg-foreground/5 border-foreground/10 mt-1 min-h-[80px]" />
-                                    <p className={`text-xs text-right mt-1 ${jobSummary.length >= 500 ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{jobSummary.length}/500</p>
+                                    <Textarea value={jobSummary} onChange={(e) => setJobSummary(clampAtWord(e.target.value))} className="bg-foreground/5 border-foreground/10 mt-1 min-h-[80px]" />
+                                    <p className={`text-xs text-right mt-1 ${limitCounterClass(jobSummary.length)}`}>{jobSummary.length}/{LISTING_DESCRIPTION_MAX}{jobSummary.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
                                 </div>
                                 <div className="md:col-span-2 space-y-2">
                                     <Label>Full Job Description (PDF) <span className="text-blue-500">*</span></Label>

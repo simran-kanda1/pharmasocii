@@ -45,6 +45,7 @@ import {
   Info,
   Upload,
   EyeOff,
+  Menu,
 } from "lucide-react";
 import { uploadJobDescriptionPdf, uploadEventAgendaPdf, validateJobDescriptionPdf } from "@/lib/jobDescriptionUpload";
 import { db, auth, storage } from "@/firebase";
@@ -121,6 +122,8 @@ import { AdminAddCategory } from "@/components/admin/AdminAddCategory";
 
 import { AdminAddFeaturedPlan } from "@/components/admin/AdminAddFeaturedPlan";
 import { useFeaturedPlansConfig, type FeaturedPlanOption, type FeaturedPlansConfig } from "@/hooks/useFeaturedPlansConfig";
+import { usePlansConfig, type PlansConfig } from "@/hooks/usePlansConfig";
+import { setCatalogConfigs, getPlanCatalogPrice, getFeatureCatalogPrice } from "@/lib/catalogPrices";
 import { AdminSitePoliciesPanel } from "@/components/admin/AdminSitePoliciesPanel";
 import { AdminFaqsPanel } from "@/components/admin/AdminFaqsPanel";
 import { AdminContactPanel } from "@/components/admin/AdminContactPanel";
@@ -889,6 +892,10 @@ export default function AdminDashboard() {
   } = useDirectoryCategories();
 
   const { config: featuredPlansConfig, saveConfig: saveFeaturedPlansConfig } = useFeaturedPlansConfig();
+  const { config: livePlansConfig } = usePlansConfig();
+  // Renewal and payment amounts are priced from the live Plans / Featured Plans config.
+  // Set synchronously so child tables rendered in this pass use the latest prices.
+  setCatalogConfigs(livePlansConfig, featuredPlansConfig);
 
   const initialUrlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const initialTabParam = initialUrlParams?.get("tab") as AdminTab | null;
@@ -899,6 +906,14 @@ export default function AdminDashboard() {
   const initialPartnerHistoryId = initialUrlParams?.get("partnerHistory") || "";
 
   const [activeTab, setActiveTab] = useState<AdminTab>(initialTabParam || "overview");
+  // Phone/tablet: sidebar slides in from the left instead of taking the whole screen.
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Overview numbers stay hidden until the first partners + listings load, instead of flashing $0 / 0.
+  const [partnersLoaded, setPartnersLoaded] = useState(false);
+  const [listingsLoaded, setListingsLoaded] = useState(false);
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [activeTab]);
   const [transactionStatusFilter, setTransactionStatusFilter] = useState<"all" | "completed" | "pending" | "failed" | "incomplete">(
     initialStatusParam || "all"
   );
@@ -1009,6 +1024,7 @@ export default function AdminDashboard() {
     const qPartners = query(collection(db, "partnersCollection"), orderBy("createdAt", "desc"));
     const unsubPartners = onSnapshot(qPartners, (snap) => {
       setPartners(snap.docs.map((d) => ({ id: d.id, ...d.data() } as PartnerRecord)));
+      setPartnersLoaded(true);
     });
 
     const qTransactions = query(collection(db, "transactionsCollection"), orderBy("createdAt", "desc"), limit(2000));
@@ -1026,67 +1042,8 @@ export default function AdminDashboard() {
           partnerId: d.ref.path.split("/")[1] || "",
         })) as PartnerPlanRecord[];
 
-        // Automatically cancel admin-granted plans/trials that have expired
-        const now = Date.now();
-        plans.forEach(async (plan) => {
-          const isAdminPlan = Boolean(plan.isTrial || plan.source === "admin_granted");
-          if (isAdminPlan && plan.active !== false && plan.billingPeriodEnd) {
-            const endMs = typeof plan.billingPeriodEnd.toMillis === 'function'
-              ? plan.billingPeriodEnd.toMillis()
-              : (plan.billingPeriodEnd.seconds ? plan.billingPeriodEnd.seconds * 1000 : new Date(plan.billingPeriodEnd).getTime());
-            
-            if (endMs < now) {
-              try {
-                const planRef = doc(db, "partnersCollection", plan.partnerId, "planCollection", plan.id);
-                await updateDoc(planRef, { active: false, status: "Expired" });
-
-                // Synchronize featuresCollection on expiry
-                try {
-                  const featSnap = await getDocs(collection(db, "partnersCollection", plan.partnerId, "featuresCollection"));
-                  for (const fDoc of featSnap.docs) {
-                    await updateDoc(fDoc.ref, { active: false, status: "Expired" });
-                  }
-                } catch (fe) {
-                  console.warn("Auto-cancel featuresCollection sync error:", fe);
-                }
-
-                // Deactivate partner feature spotlight
-                try {
-                  await updateDoc(doc(db, "partnersCollection", plan.partnerId), {
-                    isFeatured: false,
-                    selectedAddon: "",
-                    featuredPlacement: "",
-                  });
-                } catch (pe) {
-                  console.warn("Auto-cancel partner isFeatured sync error:", pe);
-                }
-
-                // Deactivate the associated listing across root/nested collections
-                const pListings = listings.filter((l) => (l.partnerId || (l.__path?.startsWith("partnersCollection/") ? l.__path.split("/")[1] : "")) === plan.partnerId);
-                for (const pl of pListings) {
-                  if (pl.__path) {
-                    try {
-                      await updateDoc(doc(db, pl.__path), {
-                        active: false,
-                        status: "Expired",
-                        isFeatured: false,
-                        selectedAddon: "",
-                        featuredPlacement: "",
-                        featureStatus: "Expired",
-                      });
-                    } catch (le) {
-                      console.warn("Auto-cancel listing sync error:", le);
-                    }
-                  }
-                }
-
-                console.log(`Auto-cancelled expired admin plan & feature ${plan.id} for partner ${plan.partnerId}`);
-              } catch (e) {
-                console.error("Error auto-cancelling expired trial plan:", e);
-              }
-            }
-          }
-        });
+        // Expiry of admin-granted plans/trials runs server-side on a schedule
+        // (expireAdminGrantedAccess Cloud Function), scoped to each plan's own listing.
 
         setPartnerPlans(plans);
       },
@@ -1104,30 +1061,6 @@ export default function AdminDashboard() {
           ...(d.data() as Record<string, any>),
           partnerId: d.ref.path.split("/")[1] || "",
         })) as FeaturedPlanPurchase[];
-
-        // Automatically cancel admin-granted features that have expired
-        const now = Date.now();
-        featList.forEach(async (feat) => {
-          const isAdminFeat = Boolean(feat.isTrial || feat.source === "admin_granted");
-          if (isAdminFeat && feat.active !== false && feat.accessThrough) {
-            const accessMs = typeof feat.accessThrough.toMillis === 'function'
-              ? feat.accessThrough.toMillis()
-              : (feat.accessThrough.seconds ? feat.accessThrough.seconds * 1000 : new Date(feat.accessThrough).getTime());
-            if (accessMs < now) {
-              try {
-                const featRef = doc(db, "partnersCollection", feat.partnerId, "featuresCollection", feat.id);
-                await updateDoc(featRef, { active: false, status: "Expired" });
-                await updateDoc(doc(db, "partnersCollection", feat.partnerId), {
-                  isFeatured: false,
-                  selectedAddon: "",
-                  featuredPlacement: "",
-                });
-              } catch (e) {
-                console.warn("Auto-cancel expired admin feature error:", e);
-              }
-            }
-          }
-        });
 
         setFeaturedPlans(featList);
       },
@@ -1190,6 +1123,7 @@ export default function AdminDashboard() {
 
       allListings.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       setListings(allListings);
+      setListingsLoaded(true);
     };
 
     fetchListings();
@@ -2000,124 +1934,100 @@ export default function AdminDashboard() {
     }
 
     if (!partnerId) return;
-    if (!window.confirm("Are you sure you want to cancel this partner's trial? Their plan and feature will be deactivated immediately.")) return;
+    // Only trial / admin-granted plans are cancelled here. Paid Stripe subscriptions must be
+    // cancelled through Stripe (billing server), otherwise the customer keeps getting charged.
+    const isAdminGranted = (d: any) => (d?.isTrial === true || d?.source === "admin_granted") && !d?.stripeSubscriptionId;
+    const plansSnap = await getDocs(collection(db, "partnersCollection", partnerId, "planCollection"));
+    const targetPlans = plansSnap.docs.filter((pDoc) => {
+      const d = pDoc.data();
+      if (!isAdminGranted(d) || d.active === false) return false;
+      return effListing ? d.listingId === effListing.id : true;
+    });
+    if (targetPlans.length === 0) {
+      alert("There is no active trial or admin-granted plan to cancel here. Paid subscriptions have to be cancelled through Stripe billing.");
+      return;
+    }
+    if (!window.confirm(`Cancel ${targetPlans.length === 1 ? "this trial" : `${targetPlans.length} trials`}? The listing${targetPlans.length === 1 ? "" : "s"} and any trial spotlight will be deactivated immediately. Paid plans are not affected.`)) return;
     try {
       const now = new Date();
+      const listingIds = new Set<string>();
+      const listingCols = new Map<string, string>();
 
-      // 1. Deactivate ALL plan documents in planCollection for this partner
-      try {
-        const plansSnap = await getDocs(collection(db, "partnersCollection", partnerId, "planCollection"));
-        for (const pDoc of plansSnap.docs) {
-          await updateDoc(pDoc.ref, {
-            active: false,
-            billingPeriodEnd: now,
-            status: "Cancelled",
-            cancelledAt: now,
-            cancelAt: now,
-          });
+      // 1. Deactivate only the targeted trial/admin plans
+      for (const pDoc of targetPlans) {
+        const d = pDoc.data();
+        if (d.listingId) {
+          listingIds.add(d.listingId);
+          if (d.collectionName) listingCols.set(d.listingId, d.collectionName);
         }
-      } catch (e) {
-        console.warn("Failed to deactivate planCollection:", e);
+        await updateDoc(pDoc.ref, {
+          active: false,
+          billingPeriodEnd: now,
+          status: "Cancelled",
+          cancelledAt: now,
+          cancelAt: now,
+        });
+      }
+      if (effListing?.id) listingIds.add(effListing.id);
+
+      // 2. Deactivate trial/admin features tied to those listings
+      const featSnap = await getDocs(collection(db, "partnersCollection", partnerId, "featuresCollection"));
+      let remainingActiveFeatures = 0;
+      for (const fDoc of featSnap.docs) {
+        const fd = fDoc.data();
+        const tied = fd.listingId ? listingIds.has(fd.listingId) : !effListing;
+        if (tied && isAdminGranted(fd)) {
+          await updateDoc(fDoc.ref, { active: false, accessThrough: now, status: "Cancelled", cancelledAt: now, cancelAt: now });
+        } else if (fd.active !== false) {
+          remainingActiveFeatures += 1;
+        }
       }
 
-      // 2. Deactivate ALL feature documents in featuresCollection for this partner
-      try {
-        const featSnap = await getDocs(collection(db, "partnersCollection", partnerId, "featuresCollection"));
-        for (const fDoc of featSnap.docs) {
-          await updateDoc(fDoc.ref, {
-            active: false,
-            accessThrough: now,
-            status: "Cancelled",
-            cancelledAt: now,
-            cancelAt: now,
-          });
-        }
-      } catch (e) {
-        console.warn("Failed to cancel featuresCollection:", e);
-      }
-
-      // 3. Update the partner document: disable featured flag, clear addons, mark status Cancelled
-      try {
+      // 3. Partner doc: only clear the featured flag when nothing else is featured. Never disable the partner.
+      if (remainingActiveFeatures === 0) {
         await updateDoc(doc(db, "partnersCollection", partnerId), {
           isFeatured: false,
-          featureSpotlightPaidThrough: now,
           selectedAddon: "",
           featuredPlacement: "",
-          featureStatus: "Cancelled",
-          partnerStatus: "Cancelled",
-          status: "Cancelled",
           updatedAt: serverTimestamp(),
-        });
-      } catch (e) {
-        console.warn("Failed to cancel partner feature spotlight:", e);
+        }).catch((e) => console.warn("Failed to clear partner featured flag:", e));
       }
 
-      // 4. Deactivate and mark Cancelled on ALL listings belonging to this partner across all collections
-      const partnerListings = listings.filter((l) => {
-        const pId = l.partnerId || (l.__path?.startsWith("partnersCollection/") ? l.__path.split('/')[1] : "");
-        return pId === partnerId;
+      // 4. Deactivate only the affected listings
+      const listingPatch = {
+        status: "Cancelled",
+        active: false,
+        isFeatured: false,
+        featureStatus: "Cancelled",
+        featureSpotlightPaidThrough: now,
+        selectedAddon: "",
+        featuredPlacement: "",
+        updatedAt: serverTimestamp(),
+      };
+      const affected = listings.filter((l) => {
+        const pId = l.partnerId || (l.__path?.startsWith("partnersCollection/") ? l.__path.split("/")[1] : "");
+        return pId === partnerId && listingIds.has(l.id);
       });
-
-      for (const pl of partnerListings) {
+      for (const pl of affected) {
         if (!pl.__path) continue;
         try {
-          await updateDoc(doc(db, pl.__path), {
-            status: "Cancelled",
-            active: false,
-            isFeatured: false,
-            featureStatus: "Cancelled",
-            featureSpotlightPaidThrough: now,
-            selectedAddon: "",
-            featuredPlacement: "",
-            updatedAt: serverTimestamp(),
-          });
+          await updateDoc(doc(db, pl.__path), listingPatch);
         } catch (e) {
           console.warn(`Failed to cancel listing ${pl.id} at ${pl.__path}:`, e);
         }
       }
 
-      // Also check subcollections directly under partnersCollection/{id}/...
-      const subCols = ["businessOfferingsCollection", "eventsCollection", "jobsCollection", "consultingServicesCollection", "consultingCollection"];
-      for (const sc of subCols) {
-        try {
-          const scSnap = await getDocs(collection(db, "partnersCollection", partnerId, sc));
-          for (const sDoc of scSnap.docs) {
-            await updateDoc(sDoc.ref, {
-              status: "Cancelled",
-              active: false,
-              isFeatured: false,
-              featureStatus: "Cancelled",
-              featureSpotlightPaidThrough: now,
-              selectedAddon: "",
-              featuredPlacement: "",
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (e) {
-          // ignore if subcollection doesn't exist
-        }
-      }
-
       // 5. Update local React states so UI reflects changes immediately
+      const cancelledPlanIds = new Set(targetPlans.map((p) => p.id));
       setPartnerPlans((prev) =>
-        prev.map((p) => (p.partnerId === partnerId ? { ...p, active: false, billingPeriodEnd: now, status: "Cancelled" } : p))
+        prev.map((p) => (p.partnerId === partnerId && cancelledPlanIds.has(p.id) ? { ...p, active: false, billingPeriodEnd: now, status: "Cancelled" } : p))
       );
       setFeaturedPlans((prev) =>
-        prev.map((f) => (f.partnerId === partnerId ? { ...f, active: false, accessThrough: now, status: "Cancelled" } : f))
-      );
-      setPartners((prev) =>
-        prev.map((p) => (p.id === partnerId ? { ...p, isFeatured: false, partnerStatus: "Cancelled", status: "Cancelled" } : p))
+        prev.map((f) => (f.partnerId === partnerId && f.listingId && listingIds.has(f.listingId) && isAdminGranted(f) ? { ...f, active: false, accessThrough: now, status: "Cancelled" } : f))
       );
       setListings((prev) =>
-        prev.map((l) => {
-          const pId = l.partnerId || (l.__path?.startsWith("partnersCollection/") ? l.__path.split('/')[1] : "");
-          return pId === partnerId ? { ...l, status: "Cancelled", active: false, isFeatured: false, featureStatus: "Cancelled" } : l;
-        })
+        prev.map((l) => (affected.some((a) => a.id === l.id) ? { ...l, status: "Cancelled", active: false, isFeatured: false, featureStatus: "Cancelled" } : l))
       );
-      setPartnerEditor((prev) => ({
-        ...prev,
-        partnerStatus: "Cancelled",
-      }));
       if (effListing) {
         setListingEditor((prev) => ({
           ...prev,
@@ -2131,13 +2041,13 @@ export default function AdminDashboard() {
         partnerId,
         partnerName: effPartner?.businessName || (effListing as any)?.businessName || "Unnamed Business",
         action: "PLAN_CANCELLED",
-        details: `Trial, plan, and feature cancelled immediately by admin: ${adminEmail}`,
+        details: `Trial cancelled immediately by admin: ${adminEmail} (${targetPlans.length} plan(s))`,
         category: "listing",
         performedBy: "admin",
         metadata: { adminEmail, performedBy: "admin", listingId: effListing?.id || (selectedPartner as any)?.listingId },
       });
 
-      setSaveNotice("Trial and plan cancelled successfully.");
+      setSaveNotice("Trial cancelled.");
     } catch (err: any) {
       console.error("Error cancelling trial:", err);
       alert("Failed to cancel trial: " + err.message);
@@ -2914,12 +2824,13 @@ export default function AdminDashboard() {
       partnerFeatures.forEach((f) => {
         uniqueFeatureKeys.add(String((f as any).listingId || f.id));
       });
-      const listingFeaturedCount = pListings.filter((l) => {
+      pListings.forEach((l) => {
         const insight = listingInsights[l.id];
         const featStatus = insight?.featureStatus || getEffectiveFeatureStatus(insight?.feature, l);
-        return featStatus !== "-" && featStatus !== "Pending Payment";
-      }).length;
-      const totalFeaturedCount = Math.max(uniqueFeatureKeys.size, listingFeaturedCount);
+        if (featStatus !== "-" && featStatus !== "Pending Payment") {
+          uniqueFeatureKeys.add(String(l.id));
+        }
+      });
 
       const activeFeatureKeys = new Set<string>();
       activeListings.forEach((listing) => {
@@ -2937,6 +2848,9 @@ export default function AdminDashboard() {
         }
       });
       const activeFeaturedCount = activeFeatureKeys.size;
+      // Total is every feature ever bought (by listing), so it always includes the active ones.
+      activeFeatureKeys.forEach((key) => uniqueFeatureKeys.add(key));
+      const totalFeaturedCount = uniqueFeatureKeys.size;
 
       acc[partner.id] = {
         latestPlan: formatUserPlan(rawPlan, latestPlan),
@@ -3846,7 +3760,18 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
 
   return (
     <div className="h-screen bg-slate-50 text-slate-900 flex overflow-hidden">
-      <aside className="w-72 border-r border-slate-200 bg-white flex flex-col shrink-0 h-full">
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-72 border-r border-slate-200 bg-white flex flex-col shrink-0 h-full transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0 ${
+          mobileNavOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"
+        }`}
+      >
         <div className="px-6 pt-6 pb-4 shrink-0 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
@@ -3904,10 +3829,20 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
       </aside>
 
       <main className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
-        <header className="h-20 border-b border-slate-200 bg-white flex items-center justify-between px-10 sticky top-0 z-40">
-          <h2 className="text-xl font-semibold">{activeTabLabelMap[activeTab]}</h2>
+        <header className="h-16 lg:h-20 border-b border-slate-200 bg-white flex items-center justify-between px-4 lg:px-10 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden -ml-1 p-2 rounded-md text-slate-600 hover:bg-slate-100"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <h2 className="text-lg lg:text-xl font-semibold truncate">{activeTabLabelMap[activeTab]}</h2>
+          </div>
           <div className="flex items-center gap-3">
-            <div className="text-right">
+            <div className="text-right hidden sm:block">
               <p className="text-sm font-medium">{adminName}</p>
               <p className="text-xs text-slate-500">{adminEmail}</p>
             </div>
@@ -3917,7 +3852,7 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
           </div>
         </header>
 
-        <div className="p-8 max-w-[1600px] mx-auto space-y-6">
+        <div className="p-4 lg:p-8 max-w-[1600px] mx-auto space-y-6">
           {saveNotice && (
             <div className="rounded-md border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-800">
               {saveNotice}
@@ -3926,7 +3861,14 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
 
           {activeTab === "overview" && (
             <div className="space-y-6">
+              {!(partnersLoaded && listingsLoaded) && (
+                <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                  Loading partners, listings and billing data. The numbers below fill in when it finishes.
+                </div>
+              )}
               <OverviewTab
+                loading={!(partnersLoaded && listingsLoaded)}
                 stats={stats}
                 transactions={transactions}
                 partners={partners}
@@ -3935,6 +3877,8 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
                 featuredPlans={featuredPlans}
                 auditLogs={auditLogs}
                 listingInsights={listingInsights}
+                plansConfig={livePlansConfig}
+                featuredPlansConfig={featuredPlansConfig}
                 onViewListing={openListingEditor}
                 onOpenTransactions={handleOpenTransactions}
               />
@@ -5638,15 +5582,18 @@ function SidebarItem({
 function StatCard({
   label,
   value,
+  alert,
 }: {
   label: string;
   value: string | number;
+  alert?: string;
 }) {
   return (
     <Card className="bg-white border-slate-200 shadow-sm">
       <CardContent className="p-5">
         <p className="text-xs font-medium tracking-wide text-slate-500">{label}</p>
         <p className="text-2xl font-bold mt-1 text-slate-900 tracking-tight">{value}</p>
+        {alert && <p className="text-xs font-semibold mt-1 text-red-600">{alert}</p>}
       </CardContent>
     </Card>
   );
@@ -5740,6 +5687,14 @@ function TablePaginationBar({
   );
 }
 
+/**
+ * What a plan renews at. Order:
+ * 1. A price saved on the plan itself (plan.price / plan.amount / plan.amountDue).
+ * 2. The catalog price for its plan id from the Plans config (config/plansConfig).
+ * 3. The last successful plan payment on the same Stripe subscription, ignoring
+ *    spotlight purchases and one-off prorated upgrade charges.
+ * Returns 0 (shown as "—") when none of these is known, instead of guessing.
+ */
 const resolvePlanRenewalAmount = (
   plan: { price?: number; amount?: number; stripeSubscriptionId?: string; listingId?: string; planId?: string; planName?: string; group?: string; [key: string]: any },
   listing?: ListingRecord,
@@ -5748,37 +5703,26 @@ const resolvePlanRenewalAmount = (
   if (typeof plan.price === "number" && plan.price > 0) return plan.price;
   if (typeof plan.amount === "number" && plan.amount > 0) return plan.amount;
   if (typeof (plan as any).amountDue === "number" && (plan as any).amountDue > 0) return (plan as any).amountDue;
-  const matchTxn = transactions.find(
-    (t) =>
-      (plan.stripeSubscriptionId && t.stripeSubscriptionId === plan.stripeSubscriptionId) ||
-      (plan.listingId && t.listingId === plan.listingId)
-  );
-  if (matchTxn && typeof matchTxn.amount === "number" && matchTxn.amount > 0) {
-    return matchTxn.amount;
+
+  const catalogPrice =
+    getPlanCatalogPrice(plan.planId, (plan as any).interval) ||
+    getPlanCatalogPrice(listing?.selectedPlan, (plan as any).interval);
+  if (catalogPrice > 0) return catalogPrice;
+
+  if (plan.stripeSubscriptionId) {
+    const matchTxn = transactions.find((t) => {
+      if (t.stripeSubscriptionId !== plan.stripeSubscriptionId) return false;
+      if (t.type === "feature" || t.featureId) return false;
+      if (t.isUpgrade || t.upgrade || /upgrade/i.test(String(t.eventType || t.billingReason || ""))) return false;
+      return ["succeeded", "completed", "complete", "paid"].includes(String(t.status || "").toLowerCase());
+    });
+    if (matchTxn && typeof matchTxn.amount === "number" && matchTxn.amount > 0) return matchTxn.amount;
   }
-  const p = String(plan.planId || plan.planName || listing?.selectedPlan || "").toLowerCase();
-  const g = String(plan.group || listing?.selectedGroup || listing?.__col || "").toLowerCase();
-  const isYearly = p.includes("_yr") || p.includes("year") || p.includes("annual");
-  if (g.includes("event") || p.includes("event")) {
-    if (p.includes("premium_plus") || p.includes("premium plus")) return 1450;
-    if (p.includes("premium")) return 1250;
-    if (p.includes("standard")) return 850;
-    if (p.includes("basic")) return 500;
-  }
-  if (g.includes("job") || p.includes("job")) {
-    if (p.includes("premium_plus") || p.includes("premium plus")) return 1000;
-    if (p.includes("premium")) return 650;
-    if (p.includes("standard")) return 400;
-    if (p.includes("basic")) return 150;
-  }
-  if (p.includes("premium_plus") || p.includes("premium plus")) return isYearly ? 8000 : 800;
-  if (p.includes("premium")) return isYearly ? 4500 : 450;
-  if (p.includes("standard")) return isYearly ? 2000 : 200;
-  if (p.includes("basic")) return isYearly ? 1000 : 100;
   return 0;
 };
 
 function OverviewTab({
+  loading = false,
   stats,
   transactions,
   partners,
@@ -5787,9 +5731,12 @@ function OverviewTab({
   featuredPlans,
   auditLogs,
   listingInsights,
+  plansConfig,
+  featuredPlansConfig,
   onViewListing,
   onOpenTransactions,
 }: {
+  loading?: boolean;
   stats: any;
   transactions: any[];
   partners: PartnerRecord[];
@@ -5798,10 +5745,12 @@ function OverviewTab({
   featuredPlans: FeaturedPlanPurchase[];
   auditLogs: any[];
   listingInsights: Record<string, any>;
+  plansConfig?: PlansConfig | null;
+  featuredPlansConfig?: FeaturedPlansConfig | null;
   onViewListing: (listing: ListingRecord) => void;
   onOpenTransactions: (filter?: "all" | "completed" | "pending" | "failed" | "incomplete") => void;
 }) {
-  const [renewalWindow, setRenewalWindow] = useState<"month" | "week">("month");
+  const [renewalWindow, setRenewalWindow] = useState<"month" | "week" | "overdue">("month");
 
   const toDateSafe = (val: any): Date | null => {
     if (!val) return null;
@@ -5853,7 +5802,21 @@ function OverviewTab({
   }, []);
 
   // Build all active, auto-renewing upcoming renewals (plans + standalone features)
-  const { renewalsThisMonth, renewalsThisWeek } = useMemo(() => {
+  const { renewalsThisMonth, renewalsThisWeek, renewalsOverdue } = useMemo(() => {
+    // A renewal is "Overdue" once its renewal time is more than OVERDUE_GRACE_MS in the
+    // past and the plan/feature still hasn't moved to a new period. Stripe normally
+    // charges within about an hour of the period end, so 2 hours avoids false alarms.
+    // Anything older than OVERDUE_LOOKBACK_MS is left out as stale history.
+    const OVERDUE_GRACE_MS = 2 * 60 * 60 * 1000;
+    const OVERDUE_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const classifyRenewal = (d: Date): "upcoming" | "overdue" | "skip" => {
+      const t = d.getTime();
+      if (t >= nowMs - OVERDUE_GRACE_MS) return "upcoming";
+      if (t >= nowMs - OVERDUE_LOOKBACK_MS) return "overdue";
+      return "skip";
+    };
+
     type RenewalItem = {
       id: string;
       kind: "Plan" | "Feature";
@@ -5867,25 +5830,16 @@ function OverviewTab({
       amountNumeric: number;
       amountDisplay: string;
       renewalDate: Date;
+      overdue: boolean;
       listing?: ListingRecord;
     };
 
+    // What a featured placement renews at: a price saved on the feature, else the
+    // catalog price from the Featured Plans config (config/featuredPlansConfig).
     const resolveFeatureRenewalAmount = (feat: FeaturedPlanPurchase): number => {
       if (typeof (feat as any).amount === "number" && (feat as any).amount > 0) return (feat as any).amount;
       if (typeof (feat as any).price === "number" && (feat as any).price > 0) return (feat as any).price;
-      const matchTxn = transactions.find(
-        (t) =>
-          (feat.listingId && t.listingId === feat.listingId && (t.type === "feature" || t.featureId)) ||
-          (t.featureId && t.featureId === feat.featureId && t.partnerId === feat.partnerId)
-      );
-      if (matchTxn && typeof matchTxn.amount === "number" && matchTxn.amount > 0) {
-        return matchTxn.amount;
-      }
-      const f = String(feat.featureId || feat.featureName || "").toLowerCase();
-      if (f.includes("both")) return 400;
-      if (f.includes("home")) return 300;
-      if (f.includes("landing") || f.includes("category")) return 150;
-      return 0;
+      return getFeatureCatalogPrice(feat.featureId, (feat as any).featureName);
     };
 
     const items: RenewalItem[] = [];
@@ -5922,7 +5876,8 @@ function OverviewTab({
       // Exclude non-recurring single-run jobs/trials if marked admin trial without Stripe subscription
       const renewalDate = toDateSafe(plan.billingPeriodEnd);
       if (!renewalDate) continue;
-      if (renewalDate.getTime() < windows.startOfToday.getTime()) continue;
+      const renewalState = classifyRenewal(renewalDate);
+      if (renewalState === "skip") continue;
 
       const businessName =
         partner?.businessName ||
@@ -5969,6 +5924,7 @@ function OverviewTab({
         amountNumeric,
         amountDisplay,
         renewalDate,
+        overdue: renewalState === "overdue",
         listing: linkedListing,
       });
     }
@@ -5999,7 +5955,8 @@ function OverviewTab({
       }
       const renewalDate = toDateSafe(feat.accessThrough || (feat as any).billingPeriodEnd);
       if (!renewalDate) continue;
-      if (renewalDate.getTime() < windows.startOfToday.getTime()) continue;
+      const renewalState = classifyRenewal(renewalDate);
+      if (renewalState === "skip") continue;
 
       const businessName = partner?.businessName || linkedListing?.businessName || "—";
       const listingName = getListingTitle(linkedListing, businessName);
@@ -6042,17 +5999,20 @@ function OverviewTab({
         amountNumeric,
         amountDisplay,
         renewalDate,
+        overdue: renewalState === "overdue",
         listing: linkedListing,
       });
     }
 
     items.sort((a, b) => a.renewalDate.getTime() - b.renewalDate.getTime());
 
+    const upcoming = items.filter((i) => !i.overdue);
     return {
-      renewalsThisMonth: items.filter((i) => i.renewalDate.getTime() <= windows.endOfMonth.getTime()),
-      renewalsThisWeek: items.filter((i) => i.renewalDate.getTime() <= windows.endOfWeek.getTime()),
+      renewalsThisMonth: upcoming.filter((i) => i.renewalDate.getTime() <= windows.endOfMonth.getTime()),
+      renewalsThisWeek: upcoming.filter((i) => i.renewalDate.getTime() <= windows.endOfWeek.getTime()),
+      renewalsOverdue: items.filter((i) => i.overdue),
     };
-  }, [partnerPlans, featuredPlans, listingById, listingInsights, partnerById, windows, transactions]);
+  }, [partnerPlans, featuredPlans, listingById, listingInsights, partnerById, windows, transactions, plansConfig, featuredPlansConfig]);
 
   // Separate Pending Payments (unfinished/abandoned checkouts) & Failed Payments (payment failures / declined charges)
   const { pendingPayments, failedPayments } = useMemo(() => {
@@ -6296,7 +6256,7 @@ function OverviewTab({
       failedPayments: currentMonthFailed,
       incompletePayments: currentMonthPending,
     };
-  }, [transactions, auditLogs, listings, listingById, listingInsights, partnerById, windows]);
+  }, [transactions, auditLogs, listings, listingById, listingInsights, partnerById, windows, plansConfig, featuredPlansConfig]);
 
   const recentSuccessfulTransactions = useMemo(
     () =>
@@ -6309,7 +6269,8 @@ function OverviewTab({
   const [renewalSearch, setRenewalSearch] = useState("");
 
   const filteredRenewals = useMemo(() => {
-    const list = renewalWindow === "week" ? renewalsThisWeek : renewalsThisMonth;
+    const list =
+      renewalWindow === "overdue" ? renewalsOverdue : renewalWindow === "week" ? renewalsThisWeek : renewalsThisMonth;
     const q = renewalSearch.toLowerCase().trim();
     if (!q) return list;
     return list.filter((r) =>
@@ -6322,25 +6283,34 @@ function OverviewTab({
       r.kind.toLowerCase().includes(q) ||
       r.cycle.toLowerCase().includes(q)
     );
-  }, [renewalWindow, renewalsThisWeek, renewalsThisMonth, renewalSearch]);
+  }, [renewalWindow, renewalsThisWeek, renewalsThisMonth, renewalsOverdue, renewalSearch]);
 
   const renewalPagination = useTablePagination(filteredRenewals, 100);
 
   const fmtShortDate = (d: Date) =>
     d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+  const fmtOverdueBy = (d: Date) => {
+    const mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+    if (mins < 60) return `${mins}m late`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 48) return `${hrs}h late`;
+    return `${Math.round(hrs / 24)}d late`;
+  };
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-        <StatCard label="Revenue" value={`$${Number(stats.totalRevenue || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} />
-        <StatCard label="Partners" value={stats.totalPartners} />
-        <StatCard label="Live Listings" value={stats.activeListings} />
+        <StatCard label="Revenue" value={loading ? "…" : `$${Number(stats.totalRevenue || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} />
+        <StatCard label="Partners" value={loading ? "…" : stats.totalPartners} />
+        <StatCard label="Live Listings" value={loading ? "…" : stats.activeListings} />
         <StatCard
           label={`Upcoming Renewals (${renewalWindow === "week" ? "Week" : "Month"})`}
-          value={renewalWindow === "week" ? renewalsThisWeek.length : renewalsThisMonth.length}
+          value={loading ? "…" : renewalWindow === "week" ? renewalsThisWeek.length : renewalsThisMonth.length}
+          alert={!loading && renewalsOverdue.length > 0 ? `${renewalsOverdue.length} overdue` : undefined}
         />
-        <StatCard label="Pending Payments" value={pendingPayments.length} />
-        <StatCard label="Failed Payments" value={failedPayments.length} />
+        <StatCard label="Pending Payments" value={loading ? "…" : pendingPayments.length} />
+        <StatCard label="Failed Payments" value={loading ? "…" : failedPayments.length} />
       </div>
 
       {/* Upcoming Renewals with Current Month / Current Week toggle & search */}
@@ -6349,11 +6319,25 @@ function OverviewTab({
           <div className="space-y-1.5">
             <CardTitle className="tracking-normal">Upcoming Renewals</CardTitle>
             <CardDescription className="leading-relaxed">
-              {renewalWindow === "week"
-                ? `Current week (${fmtShortDate(windows.startOfToday)} – ${fmtShortDate(windows.endOfWeek)})`
-                : `Current month (${fmtShortDate(windows.startOfToday)} – ${fmtShortDate(windows.endOfMonth)})`}
-              {" · "}Active, non-cancelled plans and features scheduled to renew.
+              {renewalWindow === "overdue"
+                ? "Past their renewal time by more than 2 hours and still not renewed. Check the subscription in Stripe and the billing webhook."
+                : <>
+                    {renewalWindow === "week"
+                      ? `Current week (${fmtShortDate(windows.startOfToday)} – ${fmtShortDate(windows.endOfWeek)})`
+                      : `Current month (${fmtShortDate(windows.startOfToday)} – ${fmtShortDate(windows.endOfMonth)})`}
+                    {" · "}Active, non-cancelled plans and features scheduled to renew.
+                  </>}
             </CardDescription>
+            {renewalsOverdue.length > 0 && renewalWindow !== "overdue" && (
+              <button
+                type="button"
+                onClick={() => setRenewalWindow("overdue")}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 hover:text-red-800"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {renewalsOverdue.length} {renewalsOverdue.length === 1 ? "renewal is" : "renewals are"} overdue. Review
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
@@ -6388,6 +6372,19 @@ function OverviewTab({
               >
                 Current Week ({renewalsThisWeek.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setRenewalWindow("overdue")}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  renewalWindow === "overdue"
+                    ? "bg-red-600 text-white shadow-sm"
+                    : renewalsOverdue.length > 0
+                      ? "text-red-700 hover:text-red-800"
+                      : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Overdue ({renewalsOverdue.length})
+              </button>
             </div>
           </div>
         </CardHeader>
@@ -6396,7 +6393,9 @@ function OverviewTab({
             <p className="text-sm text-slate-500 px-6 py-6">
               {renewalSearch
                 ? `No renewals matching "${renewalSearch}".`
-                : `No upcoming renewals for the current ${renewalWindow === "week" ? "week" : "month"}.`}
+                : renewalWindow === "overdue"
+                  ? "No overdue renewals. Everything due has renewed."
+                  : `No upcoming renewals for the current ${renewalWindow === "week" ? "week" : "month"}.`}
             </p>
           ) : (
             <>
@@ -6420,10 +6419,15 @@ function OverviewTab({
                     {renewalPagination.pageItems.map((item) => (
                       <TableRow
                         key={item.id}
-                        className={item.listing ? "hover:bg-slate-50/70" : ""}
+                        className={`${item.overdue ? "bg-red-50/60 " : ""}${item.listing ? "hover:bg-slate-50/70" : ""}`}
                       >
-                        <TableCell className="pl-6 font-medium text-slate-700 whitespace-nowrap">
-                          {formatAdminDate(item.renewalDate)}
+                        <TableCell className={`pl-6 font-medium whitespace-nowrap ${item.overdue ? "text-red-700" : "text-slate-700"}`}>
+                          <div>{formatAdminDate(item.renewalDate)}</div>
+                          {item.overdue && (
+                            <Badge variant="outline" className="mt-1 text-[10px] font-semibold bg-red-50 text-red-700 border-red-200">
+                              Overdue · {fmtOverdueBy(item.renewalDate)}
+                            </Badge>
+                          )}
                         </TableCell>
                         <TableCell className="font-medium text-slate-900 max-w-[160px] truncate" title={item.businessName}>
                           {item.businessName}

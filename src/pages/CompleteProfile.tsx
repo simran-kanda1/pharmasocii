@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import { authedFetch } from "@/lib/authedFetch";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
 import { Globe, Building, Linkedin, Receipt, UploadCloud, ArrowRight, ChevronRight, ChevronDown, Check, X, Info , FileText} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -803,7 +805,7 @@ export default function CompleteProfile() {
 
             // Call backend to create Stripe Checkout Session
             const origin = window.location.origin;
-            const resp = await fetch(`${API_BASE_URL}/api/create-checkout-session`, {
+            const resp = await authedFetch(`${API_BASE_URL}/api/create-checkout-session`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -1519,8 +1521,8 @@ export default function CompleteProfile() {
                                             </div>
                                             <div className="space-y-2 md:col-span-2">
                                                 <Label>Event Profile <span className="text-blue-500">*</span></Label>
-                                                <Textarea value={eventData.eventProfile} onChange={e => setEventData(prev => ({ ...prev, eventProfile: e.target.value.slice(0, 500) }))} required className="min-h-[160px] bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Describe the event and audience…" />
-                                                <p className={`text-xs text-right mt-1 ${eventData.eventProfile.length >= 500 ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{eventData.eventProfile.length}/500</p>
+                                                <Textarea value={eventData.eventProfile} onChange={e => setEventData(prev => ({ ...prev, eventProfile: clampAtWord(e.target.value) }))} required className="min-h-[160px] bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Describe the event and audience…" />
+                                                <p className={`text-xs text-right mt-1 ${limitCounterClass(eventData.eventProfile.length)}`}>{eventData.eventProfile.length}/{LISTING_DESCRIPTION_MAX}{eventData.eventProfile.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
                                             </div>
                                         </div>
                                     )}
@@ -1535,8 +1537,8 @@ export default function CompleteProfile() {
                                             </div>
                                             <div className="space-y-2 md:col-span-2">
                                                 <Label>Job Summary <span className="text-blue-500">*</span></Label>
-                                                <Textarea value={jobData.jobSummary} onChange={e => setJobData(prev => ({ ...prev, jobSummary: e.target.value.slice(0, 500) }))} required className="h-28 bg-muted/40 border-foreground/10 resize-none text-sm" />
-                                                <p className={`text-xs text-right ${jobData.jobSummary.length >= 500 ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{jobData.jobSummary.length}/500</p>
+                                                <Textarea value={jobData.jobSummary} onChange={e => setJobData(prev => ({ ...prev, jobSummary: clampAtWord(e.target.value) }))} required className="h-28 bg-muted/40 border-foreground/10 resize-none text-sm" />
+                                                <p className={`text-xs text-right ${limitCounterClass(jobData.jobSummary.length)}`}>{jobData.jobSummary.length}/{LISTING_DESCRIPTION_MAX}{jobData.jobSummary.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
                                             </div>
                                             <div className="space-y-2 md:col-span-2">
                                                 <Label>Full Job Description (PDF) <span className="text-blue-500">*</span></Label>

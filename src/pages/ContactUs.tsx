@@ -15,6 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { db } from "@/firebase";
 import { doc, onSnapshot } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "@/firebase";
 import { 
     DEFAULT_CONTACT_CONFIG, 
     type ContactConfig 
@@ -34,6 +36,9 @@ export default function ContactUs() {
         message: "",
     });
     const [formSubmitted, setFormSubmitted] = useState(false);
+    const [formSending, setFormSending] = useState(false);
+    const [formError, setFormError] = useState("");
+    const [honeypot, setHoneypot] = useState("");
 
     useEffect(() => {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -113,24 +118,26 @@ export default function ContactUs() {
 
 
 
-    const handleFormSubmit = (e: React.FormEvent) => {
+    const handleFormSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        
-        // Find matching department email or fallback to general
-        const selectedDept = config.departments.find(d => d.title === formState.department) || config.departments[0];
-        const targetEmail = selectedDept?.email || "general@pharmasocii.com";
-        
-        // Create pre-filled mailto
-        const subject = encodeURIComponent(`[${formState.department}] ${formState.subject || "Website Inquiry"}`);
-        const body = encodeURIComponent(
-            `Name: ${formState.name}\n` +
-            `Email: ${formState.email}\n` +
-            `Department: ${formState.department}\n\n` +
-            `Message:\n${formState.message}`
-        );
-
-        window.location.href = `mailto:${targetEmail}?subject=${subject}&body=${body}`;
-        setFormSubmitted(true);
+        if (formSending) return;
+        setFormError("");
+        setFormSending(true);
+        try {
+            const submit = httpsCallable(functions, "submitContactForm");
+            await submit({ ...formState, website: honeypot });
+            setFormSubmitted(true);
+            setFormState((prev) => ({ ...prev, subject: "", message: "" }));
+        } catch (err: any) {
+            const fallback = config.departments[0]?.email || "general@pharmasocii.com";
+            setFormError(
+                err?.code === "functions/invalid-argument" || err?.code === "functions/resource-exhausted"
+                    ? err.message
+                    : `We couldn't send your message. Please try again, or email us at ${fallback}.`,
+            );
+        } finally {
+            setFormSending(false);
+        }
     };
 
     return (
@@ -271,10 +278,9 @@ export default function ContactUs() {
                                 <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
                                     <Check className="w-6 h-6" />
                                 </div>
-                                <h4 className="text-lg font-bold text-emerald-900">Email Client Opened</h4>
+                                <h4 className="text-lg font-bold text-emerald-900">Message sent</h4>
                                 <p className="text-sm text-emerald-800 max-w-md mx-auto">
-                                    Your email client has been prepared with your inquiry. If it didn't open automatically, you can email us directly at{" "}
-                                    <span className="font-semibold">{config.departments[0]?.email}</span>.
+                                    Thanks for reaching out. Our {formState.department} team will reply to {formState.email || "you"} as soon as possible.
                                 </p>
                                 <Button 
                                     variant="outline" 
@@ -287,6 +293,8 @@ export default function ContactUs() {
                             </div>
                         ) : (
                             <form onSubmit={handleFormSubmit} className="space-y-5">
+                                {/* Honeypot: hidden from people, bots fill it in */}
+                                <input type="text" name="website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} className="hidden" aria-hidden="true" />
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
                                         <label className="text-xs font-semibold uppercase tracking-wider text-foreground/80 block mb-1.5">
@@ -359,13 +367,17 @@ export default function ContactUs() {
                                     />
                                 </div>
 
+                                {formError && (
+                                    <p className="text-sm text-red-600" role="alert">{formError}</p>
+                                )}
                                 <Button 
                                     type="submit" 
                                     size="lg" 
+                                    disabled={formSending}
                                     className="w-full font-semibold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all rounded-full h-12"
                                 >
                                     <Send className="w-4 h-4 mr-2" />
-                                    Submit Inquiry
+                                    {formSending ? "Sending…" : "Submit Inquiry"}
                                 </Button>
                             </form>
                         )}

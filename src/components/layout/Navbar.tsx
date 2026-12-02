@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { usePlatformSettings } from "@/hooks/usePlatformSettings";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { ChevronDown, Menu, LogOut, LayoutDashboard, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import {
 } from "@/components/ui/sheet";
 
 export default function Navbar() {
+    const platformSettings = usePlatformSettings();
     const navigate = useNavigate();
     const location = useLocation();
     const [user, setUser] = useState<any>(null);
@@ -73,7 +75,7 @@ export default function Navbar() {
             <div className="container mx-auto flex h-16 items-center justify-between px-4">
                 <div className="flex items-center gap-6 md:gap-10">
                     <Link to="/" className="flex items-center gap-2">
-                        <img src="/pharmalogo1.png" alt="Pharma SocII Logo" className="h-10 w-auto object-contain" />
+                        <img src={platformSettings.logoUrl || "/pharmalogo1.png"} alt="Pharma SocII Logo" className="h-10 w-auto object-contain" />
                         <span className="font-bold text-xl tracking-tight text-foreground">
                             Pharma SocII<sup className="text-xs font-normal align-super ml-0.5">®</sup>
                         </span>
@@ -185,7 +187,7 @@ export default function Navbar() {
                             <div className="space-y-6">
                                 <SheetHeader className="text-left pb-4 border-b border-border">
                                     <SheetTitle className="flex items-center gap-2">
-                                        <img src="/pharmalogo1.png" alt="Pharma SocII Logo" className="h-8 w-auto object-contain" />
+                                        <img src={platformSettings.logoUrl || "/pharmalogo1.png"} alt="Pharma SocII Logo" className="h-8 w-auto object-contain" />
                                         <span className="font-bold text-lg">Pharma SocII<sup className="text-xs font-normal align-super ml-0.5">®</sup></span>
                                     </SheetTitle>
                                 </SheetHeader>

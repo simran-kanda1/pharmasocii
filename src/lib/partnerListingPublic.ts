@@ -168,6 +168,45 @@ export function isPartnerListingPublic(
     return hasLiveListingKey(liveKeys, partnerId, collectionName, listing.id);
 }
 
+/** Parse a date-only string ("2026-11-17") or timestamp as the END of that local day. */
+function endOfDay(value: unknown): Date | null {
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+        const [y, m, d] = value.trim().split("-").map(Number);
+        return new Date(y, m - 1, d, 23, 59, 59, 999);
+    }
+    const parsed = toDateValue(value);
+    if (!parsed) return null;
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 23, 59, 59, 999);
+}
+
+/** True once an event's last day (endDate, else startDate) has passed. */
+export function isEventEnded(item: Record<string, unknown> | null | undefined, now = new Date()): boolean {
+    if (!item) return false;
+    const end = endOfDay(item.endDate) || endOfDay(item.startDate);
+    return Boolean(end && end.getTime() < now.getTime());
+}
+
+/** True once a job's application deadline has passed. Jobs with no deadline never expire here. */
+export function isJobClosed(item: Record<string, unknown> | null | undefined, now = new Date()): boolean {
+    if (!item) return false;
+    const deadline = endOfDay(item.applicationDeadline);
+    return Boolean(deadline && deadline.getTime() < now.getTime());
+}
+
+/** Past events and closed jobs stay reachable by link but are hidden from lists and carousels. */
+export function isListingExpired(item: Record<string, unknown> | null | undefined, collectionName?: string): boolean {
+    if (!item) return false;
+    if (collectionName === "eventsCollection") return isEventEnded(item);
+    if (collectionName === "jobsCollection") return isJobClosed(item);
+    return false;
+}
+
+/** Sort key for events: upcoming first by start date. */
+export function eventStartMs(item: Record<string, unknown>): number {
+    const s = endOfDay(item.startDate);
+    return s ? s.getTime() : Number.MAX_SAFE_INTEGER;
+}
+
 /** Plan IDs that include a spotlight tier (events/jobs). */
 export const PLAN_INCLUDED_SPOTLIGHT: Record<string, string> = {
     premium_event: "landing_page",

@@ -310,7 +310,15 @@ export function formatPartnerTransaction(doc: { id: string } & Record<string, un
     const featureId = (t.featureId as string) || null;
     const previousFeatureId = (t.previousFeatureId as string) || null;
     const previousPlanId = (t.previousPlanId as string) || (t.fromPlanId as string) || null;
-    const isUpgrade = t.isUpgrade === true || Boolean(previousFeatureId) || Boolean(previousPlanId) || Boolean(t.upgradeFlow);
+    const billingReason = String(t.billingReason || "").toLowerCase();
+    const isUpgrade =
+        t.isUpgrade === true ||
+        Boolean(previousFeatureId) ||
+        Boolean(previousPlanId) ||
+        Boolean(t.upgradeFlow) ||
+        // Prorated charges Stripe raises when a subscription changes plan/interval.
+        billingReason === "subscription_update" ||
+        /proration|remaining time on|unused time on/i.test(String(t.description || ""));
     const rawDesc = t.description ? String(t.description) : null;
     const planName = t.planName ? String(t.planName) : null;
     const description = formatCleanDescription(type, planId, featureId, rawDesc, previousFeatureId, previousPlanId, isUpgrade);

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getLiveListingKeys } from "@/lib/liveListingKeys";
 import { Link } from "react-router-dom";
 import { ArrowRight, PlayCircle, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,12 +9,10 @@ import { AutoCarousel } from "@/components/ui/auto-carousel";
 import { db } from "@/firebase";
 import { collection, collectionGroup, query, where, limit, getDocs, orderBy } from "firebase/firestore";
 import {
-    buildLiveListingKeySet,
     isPartnerListingPublic,
     resolveSpotlightPlacement,
     spotlightDisplayActive,
-    HIDE_DIRECTORY_DATA_PREVIEW,
-} from "@/lib/partnerListingPublic";
+    HIDE_DIRECTORY_DATA_PREVIEW, isListingExpired, eventStartMs } from "@/lib/partnerListingPublic";
 import { PostCard } from "@/components/community/PostCard";
 import { useCommunityCategories } from "@/hooks/useCommunityCategories";
 import { formatEventLocation, formatJobLocation } from "@/lib/utils";
@@ -75,13 +74,7 @@ export default function Home() {
 
             let liveListingKeys = new Set<string>();
             try {
-                const plansSnap = await getDocs(query(collectionGroup(db, "planCollection"), limit(10000)));
-                liveListingKeys = buildLiveListingKeySet(
-                    plansSnap.docs.map((planDoc) => ({
-                        path: planDoc.ref.path,
-                        data: planDoc.data() as Record<string, unknown>,
-                    })),
-                );
+                liveListingKeys = await getLiveListingKeys();
             } catch (e) {
                 console.error("Home: plan fetch failed:", e);
             }
@@ -110,7 +103,7 @@ export default function Home() {
                 const jobDocs = await getDocs(jobQuery);
                 jobRows = jobDocs.docs
                     .map((doc) => ({ id: doc.id, ...(doc.data() as Record<string, any>) }))
-                    .filter((row) => isPartnerListingPublic(row, "jobsCollection", liveListingKeys));
+                    .filter((row) => isPartnerListingPublic(row, "jobsCollection", liveListingKeys) && !isListingExpired(row, "jobsCollection"));
             } catch (e) {
                 console.error("Home: jobs fetch failed:", e);
             }
@@ -122,11 +115,11 @@ export default function Home() {
                 const evtDocs = await getDocs(evtQuery);
                 eventRows = evtDocs.docs
                     .map((doc) => ({ id: doc.id, ...(doc.data() as Record<string, any>) }))
-                    .filter((row) => isPartnerListingPublic(row, "eventsCollection", liveListingKeys));
+                    .filter((row) => isPartnerListingPublic(row, "eventsCollection", liveListingKeys) && !isListingExpired(row, "eventsCollection"));
             } catch (e) {
                 console.error("Home: events fetch failed:", e);
             }
-            setFeaturedEvents(pickSpotlightOrRecent(eventRows, isHomeSpotlight, FALLBACK_CAROUSEL_CAP));
+            setFeaturedEvents([...pickSpotlightOrRecent(eventRows, isHomeSpotlight, FALLBACK_CAROUSEL_CAP)].sort((a, b) => eventStartMs(a) - eventStartMs(b)));
 
             let consultingRows: Record<string, any>[] = [];
             try {

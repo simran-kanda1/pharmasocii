@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getLiveListingKeys } from "@/lib/liveListingKeys";
 import { useParams, Link, useSearchParams } from "react-router-dom";
 import { MapPin, Search, ExternalLink, Calendar, X, ChevronLeft, ChevronRight, ChevronDown, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,12 +14,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { db } from "@/firebase";
 import { collection, collectionGroup, query, getDocs, limit } from "firebase/firestore";
 import {
-    buildLiveListingKeySet,
     isListingStatusPublic,
     isPartnerListingPublic,
     resolveSpotlightPlacement,
-    spotlightDisplayActive,
-} from "@/lib/partnerListingPublic";
+    spotlightDisplayActive, isListingExpired } from "@/lib/partnerListingPublic";
 import { AutoCarousel } from "@/components/ui/auto-carousel";
 import {
     Select,
@@ -179,13 +178,7 @@ export default function AllCategories() {
             setLoading(true);
             try {
                 let docs: Array<{ doc: any; collectionName: string }> = [];
-                const plansSnap = await getDocs(query(collectionGroup(db, "planCollection"), limit(10000)));
-                const liveListingKeys = buildLiveListingKeySet(
-                    plansSnap.docs.map((planDoc) => ({
-                        path: planDoc.ref.path,
-                        data: planDoc.data() as Record<string, unknown>,
-                    })),
-                );
+                const liveListingKeys = await getLiveListingKeys();
 
                 if (currentTab === "business") {
                     const q = query(collectionGroup(db, "businessOfferingsCollection"), limit(5000));
@@ -221,6 +214,7 @@ export default function AllCategories() {
                                 : "";
                         const listing = { id: d.id, partnerId: raw.partnerId || partnerFromPath || "", ...raw };
                         if (!isPartnerListingPublic(listing, collectionName, liveListingKeys)) return;
+                        if (isListingExpired(listing, collectionName)) return;
                         const key = d.ref?.path || d.id;
                         if (!deduped.has(key)) {
                             deduped.set(key, listing);

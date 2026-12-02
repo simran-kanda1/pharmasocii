@@ -452,7 +452,8 @@ async function sendCommunityEmail({ type, toEmail, payload, link }) {
     };
     const { subject, text, html } = renderEmail(type, mergedPayload);
     // CC admin/QA addresses on the same message (same subject/body as the recipient).
-    const ccList = VERIFICATION_CC_EMAILS.filter(
+    // Never CC password-reset emails: the link in them lets anyone who reads it take over the account.
+    const ccList = type === "password_reset" ? [] : VERIFICATION_CC_EMAILS.filter(
         (addr) => addr && addr.toLowerCase() !== String(toEmail).trim().toLowerCase(),
     );
     const ccTo = ccList.length ? ccList.join(", ") : null;
@@ -1858,3 +1859,226 @@ exports.notifyPartnerPasswordChanged = onCall({ region: "us-central1", cors: tru
     });
     return { ok: true };
 });
+
+
+// ─── Public contact form ───
+// Looks up the department's inbox server-side (config/contactConfig), stores the
+// submission in contactSubmissions, and emails it with Reply-To set to the sender.
+const CONTACT_FALLBACK_EMAIL = process.env.CONTACT_FALLBACK_EMAIL || "general@pharmasocii.com";
+exports.submitContactForm = onCall({ region: "us-central1", cors: true }, async (request) => {
+    const d = request.data || {};
+    const clean = (v, max) => String(v || "").trim().slice(0, max);
+    const name = clean(d.name, 120);
+    const email = clean(d.email, 200).toLowerCase();
+    const department = clean(d.department, 120);
+    const subject = clean(d.subject, 200);
+    const message = clean(d.message, 5000);
+    if (clean(d.website, 200)) return { ok: true }; // honeypot: bots fill hidden fields
+    if (!name || !message) throw new HttpsError("invalid-argument", "Please fill in your name and message.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpsError("invalid-argument", "Please enter a valid email address.");
+
+    // Simple abuse guard: max 5 submissions per sender email per hour.
+    const hourAgo = new Date(Date.now() - 3600 * 1000);
+    const prior = await db.collection("contactSubmissions").where("email", "==", email).get();
+    const recentCount = prior.docs.filter((x) => {
+        const c = x.data().createdAt;
+        const ms = c && typeof c.toMillis === "function" ? c.toMillis() : 0;
+        return ms >= hourAgo.getTime();
+    }).length;
+    if (recentCount >= 5) throw new HttpsError("resource-exhausted", "Too many messages. Please try again later.");
+
+    let toEmail = CONTACT_FALLBACK_EMAIL;
+    try {
+        const cfg = (await db.collection("config").doc("contactConfig").get()).data() || {};
+        const depts = Array.isArray(cfg.departments) ? cfg.departments : [];
+        const match = depts.find((x) => x && x.title === department) || depts[0];
+        if (match && match.email) toEmail = String(match.email).trim();
+    } catch (e) {
+        console.warn("[contact] could not read contactConfig", e);
+    }
+
+    const ref = await db.collection("contactSubmissions").add({
+        name, email, department, subject, message, toEmail,
+        uid: request.auth?.uid || null,
+        status: "new",
+        createdAt: new Date(),
+    });
+
+    const host = process.env.SMTP_HOST;
+    const port = parseInt(process.env.SMTP_PORT || "587", 10);
+    const from = getNodemailerFrom();
+    if (!host || !process.env.SMTP_USER || !process.env.SMTP_PASS || !from) {
+        console.warn("[contact] SMTP not configured; submission stored only", ref.id);
+        return { ok: true, emailed: false };
+    }
+    const esc = escapeHtmlVerification;
+    const fullSubject = `[${department || "Contact"}] ${subject || "Website inquiry"}`;
+    const text = `Name: ${name}\nEmail: ${email}\nDepartment: ${department}\n\n${message}`;
+    const html = `<p><strong>Name:</strong> ${esc(name)}<br><strong>Email:</strong> ${esc(email)}<br><strong>Department:</strong> ${esc(department)}</p><p style="white-space:pre-wrap">${esc(message)}</p>`;
+    try {
+        await nodemailer.createTransport({
+            host, port, secure: port === 465,
+            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        }).sendMail({ from, to: toEmail, replyTo: `"${name.replace(/"/g, "")}" <${email}>`, subject: fullSubject, text, html });
+        await ref.update({ emailedAt: new Date() });
+        return { ok: true, emailed: true };
+    } catch (err) {
+        console.error("[contact] send failed", ref.id, err);
+        await ref.update({ emailError: err?.message || String(err) });
+        return { ok: true, emailed: false };
+    }
+});
+
+// ─── Expire admin-granted plans / trials ───
+// Replaces the old browser-side loops (admin + partner dashboards) that expired trials
+// whenever someone happened to have the page open, and that deactivated EVERY listing
+// and feature of the partner. This only touches the expired plan's own listing/features.
+function tsToMs(v) {
+    if (!v) return 0;
+    if (typeof v.toMillis === "function") return v.toMillis();
+    if (typeof v.seconds === "number") return v.seconds * 1000;
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) ? t : 0;
+}
+
+function listingRefFor(partnerId, listingId, collectionName) {
+    if (!listingId) return null;
+    const col = collectionName || "businessOfferingsCollection";
+    return col === "businessOfferingsCollection"
+        ? db.collection("partnersCollection").doc(partnerId).collection(col).doc(listingId)
+        : db.collection(col).doc(listingId);
+}
+
+async function runExpireAdminGrantedAccess() {
+    const now = Date.now();
+    let plansExpired = 0;
+    let featuresExpired = 0;
+
+    const planSnap = await db.collectionGroup("planCollection").where("active", "==", true).get();
+    for (const planDoc of planSnap.docs) {
+        const plan = planDoc.data();
+        const isAdminPlan = plan.isTrial === true || plan.source === "admin_granted";
+        if (!isAdminPlan || plan.stripeSubscriptionId) continue; // paid subs are handled by Stripe webhooks
+        const endMs = tsToMs(plan.billingPeriodEnd);
+        if (!endMs || endMs >= now) continue;
+        const partnerId = planDoc.ref.path.split("/")[1];
+
+        await planDoc.ref.update({ active: false, status: "Expired", expiredAt: FieldValue.serverTimestamp() });
+        plansExpired += 1;
+
+        const listingRef = listingRefFor(partnerId, plan.listingId, plan.collectionName);
+        if (listingRef) {
+            try {
+                const snap = await listingRef.get();
+                if (snap.exists) {
+                    await listingRef.update({
+                        active: false,
+                        status: "Expired",
+                        isFeatured: false,
+                        selectedAddon: "",
+                        featuredPlacement: "",
+                        featureStatus: "Expired",
+                    });
+                }
+            } catch (e) {
+                console.warn("[expireAdminGrantedAccess] listing update failed", planDoc.ref.path, e);
+            }
+        } else {
+            console.warn("[expireAdminGrantedAccess] plan has no listingId; listing left untouched", planDoc.ref.path);
+        }
+
+        // Features tied to this plan's listing (paid Stripe features are left alone).
+        if (plan.listingId) {
+            const feats = await db.collection("partnersCollection").doc(partnerId)
+                .collection("featuresCollection").where("listingId", "==", plan.listingId).get();
+            for (const f of feats.docs) {
+                const fd = f.data();
+                if (fd.active === false || fd.stripeSubscriptionId) continue;
+                await f.ref.update({ active: false, status: "Expired" });
+                featuresExpired += 1;
+            }
+        }
+        await syncPartnerFeaturedFlag(partnerId);
+    }
+
+    // Standalone admin-granted features past their accessThrough date.
+    const featSnap = await db.collectionGroup("featuresCollection").where("active", "==", true).get();
+    for (const f of featSnap.docs) {
+        const fd = f.data();
+        const isAdminFeat = fd.isTrial === true || fd.source === "admin_granted";
+        if (!isAdminFeat || fd.stripeSubscriptionId) continue;
+        const accessMs = tsToMs(fd.accessThrough);
+        if (!accessMs || accessMs >= now) continue;
+        const partnerId = f.ref.path.split("/")[1];
+        await f.ref.update({ active: false, status: "Expired" });
+        featuresExpired += 1;
+        const listingRef = listingRefFor(partnerId, fd.listingId, fd.collectionName);
+        if (listingRef) {
+            try {
+                const snap = await listingRef.get();
+                if (snap.exists) {
+                    await listingRef.update({ isFeatured: false, selectedAddon: "", featuredPlacement: "", featureStatus: "Expired" });
+                }
+            } catch (e) {
+                console.warn("[expireAdminGrantedAccess] listing feature update failed", f.ref.path, e);
+            }
+        }
+        await syncPartnerFeaturedFlag(partnerId);
+    }
+
+    console.log(`expireAdminGrantedAccess: ${plansExpired} plan(s), ${featuresExpired} feature(s) expired.`);
+    return { plansExpired, featuresExpired };
+}
+
+/** Partner-level isFeatured stays on only while the partner still has an active feature. */
+async function syncPartnerFeaturedFlag(partnerId) {
+    const active = await db.collection("partnersCollection").doc(partnerId)
+        .collection("featuresCollection").where("active", "==", true).limit(1).get();
+    if (active.empty) {
+        await db.collection("partnersCollection").doc(partnerId)
+            .update({ isFeatured: false, selectedAddon: "", featuredPlacement: "" })
+            .catch((e) => console.warn("[expireAdminGrantedAccess] partner flag sync failed", partnerId, e));
+    }
+}
+
+exports.expireAdminGrantedAccess = onSchedule(
+    { schedule: "every 60 minutes", timeZone: "Etc/UTC", retryCount: 1 },
+    async () => {
+        await runExpireAdminGrantedAccess();
+    }
+);
+
+// ─── Billing server crons ───
+// The Render server exposes these but nothing was calling them. Same env as advanceStaleTestClocks.
+async function callBillingCron(path) {
+    const baseUrl = String(process.env.BILLING_API_URL || "https://pharmasocii.onrender.com").replace(/\/$/, "");
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret || cronSecret === "replace-with-shared-secret") {
+        console.warn(`${path}: CRON_SECRET missing or still placeholder; skipping.`);
+        return;
+    }
+    const res = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-cron-secret": cronSecret },
+        body: "{}",
+        signal: AbortSignal.timeout(110000),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+        console.error(`${path} failed`, res.status, text.slice(0, 500));
+        throw new Error(`${path} HTTP ${res.status}`);
+    }
+    console.log(`${path} ok`, res.status, text.slice(0, 500));
+}
+
+/** Re-sync plan/listing status from Stripe (catches missed webhooks and deleted subscriptions). */
+exports.syncSubscriptionBilling = onSchedule(
+    { schedule: "every 6 hours", timeZone: "Etc/UTC", retryCount: 1, timeoutSeconds: 120, region: "us-central1" },
+    async () => callBillingCron("/api/cron/sync-subscription-billing"),
+);
+
+/** Turn off listings whose paid period has ended. */
+exports.cleanupExpiredListings = onSchedule(
+    { schedule: "every 60 minutes", timeZone: "Etc/UTC", retryCount: 1, timeoutSeconds: 120, region: "us-central1" },
+    async () => callBillingCron("/api/cron/cleanup-expired-listings"),
+);

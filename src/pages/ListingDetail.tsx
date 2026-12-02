@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
+import { getLiveListingKeys } from "@/lib/liveListingKeys";
 import { useParams, Link } from "react-router-dom";
 import { db } from "@/firebase";
 import { doc, getDoc, collectionGroup, query, getDocs, limit } from "firebase/firestore";
 import {
-    buildLiveListingKeySet,
     isPartnerListingPublic,
+    isEventEnded,
+    isJobClosed,
 } from "@/lib/partnerListingPublic";
 import { MapPin, ShieldCheck, Phone, ExternalLink, Building2, Linkedin, Calendar, CalendarRange, Globe, Ticket, Briefcase, Clock, FileText, LayoutList } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,13 +54,7 @@ export default function ListingDetail() {
                 if (collectionNames.length > 0) {
                     let docSnap: any = null;
                     let resolvedCollectionName = "";
-                    const plansSnap = await getDocs(query(collectionGroup(db, "planCollection"), limit(10000)));
-                    const liveListingKeys = buildLiveListingKeySet(
-                        plansSnap.docs.map((planDoc) => ({
-                            path: planDoc.ref.path,
-                            data: planDoc.data() as Record<string, unknown>,
-                        })),
-                    );
+                    const liveListingKeys = await getLiveListingKeys();
 
                     for (const collectionName of collectionNames) {
                         if (type === "business") {
@@ -647,8 +643,8 @@ export default function ListingDetail() {
                         <div className="flex flex-col md:flex-row gap-8 items-start">
                             {/* Icon */}
                             <div className="w-24 h-24 rounded-2xl bg-background border border-foreground/10 flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
-                                {partner?.logoUrl || item.logoUrl || partner?.companyLogoUrl || item.companyLogoUrl ? (
-                                    <img src={partner?.logoUrl || item.logoUrl || partner?.companyLogoUrl || item.companyLogoUrl} alt="Logo" className="w-full h-full object-contain" />
+                                {partner?.companyLogoUrl || item.companyLogoUrl || partner?.logoUrl || item.logoUrl ? (
+                                    <img src={partner?.companyLogoUrl || item.companyLogoUrl || partner?.logoUrl || item.logoUrl} alt="Logo" className="w-full h-full object-contain" />
                                 ) : type === "events" ? (
                                     <Calendar className="w-12 h-12 text-primary/40" />
                                 ) : type === "jobs" ? (
@@ -1074,10 +1070,15 @@ export default function ListingDetail() {
                                         if (type === "events") {
                                             return (
                                                 <div className="flex flex-wrap gap-4">
-                                                    {item.eventLink && item.eventLink !== "" && (
+                                                    {isEventEnded(item) && (
+                                                        <span className="inline-flex items-center rounded-xl border border-slate-300 bg-slate-100 px-5 text-sm font-semibold text-slate-600">
+                                                            This event has ended
+                                                        </span>
+                                                    )}
+                                                    {!isEventEnded(item) && item.eventLink && item.eventLink !== "" && (
                                                         <Button asChild size="lg" className="rounded-xl shadow-lg bg-primary hover:bg-primary/90 border-none px-8 font-bold text-primary-foreground transition-all">
                                                             <a href={cleanExternalUrl(item.eventLink)} target="_blank" rel="noopener noreferrer">
-                                                                <Ticket className="mr-2 w-5 h-5" /> Register / View Event
+                                                                <Ticket className="mr-2 w-5 h-5" /> Register
                                                             </a>
                                                         </Button>
                                                     )}
@@ -1102,7 +1103,12 @@ export default function ListingDetail() {
                                         if (type === "jobs") {
                                             return (
                                                 <div className="flex flex-wrap gap-3">
-                                                    {item.positionLink && item.positionLink !== "" && (
+                                                    {isJobClosed(item) && (
+                                                        <span className="inline-flex items-center rounded-xl border border-slate-300 bg-slate-100 px-5 text-sm font-semibold text-slate-600">
+                                                            Applications closed
+                                                        </span>
+                                                    )}
+                                                    {!isJobClosed(item) && item.positionLink && item.positionLink !== "" && (
                                                         <Button asChild size="lg" className="rounded-xl shadow-lg bg-primary hover:bg-primary/90 border-none px-8 font-bold text-primary-foreground transition-all">
                                                             <a href={cleanExternalUrl(item.positionLink)} target="_blank" rel="noopener noreferrer">
                                                                 <ExternalLink className="mr-2 w-5 h-5" /> Apply

@@ -43,6 +43,7 @@ import { toPhoneInputValue } from "@/lib/phone";
 import 'react-phone-number-input/style.css';
 import { isValidBusinessAddress } from "@/lib/addressValidation";
 import { buildDisplayCategoryFields, sanitizeLowestLevelSelections } from "@/lib/categorySelection";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
 import { uploadJobDescriptionPdf, uploadEventAgendaPdf, validateJobDescriptionPdf } from "@/lib/jobDescriptionUpload";
 import { usePlansConfig } from "@/hooks/usePlansConfig";
 import { useFeaturedPlansConfig } from "@/hooks/useFeaturedPlansConfig";
@@ -102,8 +103,8 @@ const CERTIFICATIONS = ["GMP", "CE", "ISO 13485", "ISO 9001", "Others"];
 const OTHER_CERT_OPTION = "Others";
 const COMPANY_PROFILE_MAX_LENGTH = 1000;
 const AGENDA_HIGHLIGHTS_MAX = 500;
-const EVENT_PROFILE_MAX = 500;
-const JOB_SUMMARY_MAX = 500;
+const EVENT_PROFILE_MAX = LISTING_DESCRIPTION_MAX;
+const JOB_SUMMARY_MAX = LISTING_DESCRIPTION_MAX;
 
 const INDUSTRY_OPTIONS = [
   "Biotechnology",
@@ -1756,12 +1757,12 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
                     <Label className="text-slate-600 font-semibold">Event Profile <span className="text-blue-500">*</span></Label>
                     <Textarea
                       value={eventData.eventProfile}
-                      onChange={e => setEventData(prev => ({ ...prev, eventProfile: e.target.value.slice(0, EVENT_PROFILE_MAX) }))}
+                      onChange={e => setEventData(prev => ({ ...prev, eventProfile: clampAtWord(e.target.value, EVENT_PROFILE_MAX) }))}
                       className="min-h-[140px] bg-white border-slate-200 resize-none text-sm"
                       placeholder="Describe the event and audience…"
                     />
-                    <p className={`text-xs text-right mt-1 ${eventData.eventProfile.length >= EVENT_PROFILE_MAX ? 'text-blue-500 font-bold' : 'text-slate-400'}`}>
-                      {eventData.eventProfile.length}/{EVENT_PROFILE_MAX}
+                    <p className={`text-xs text-right mt-1 ${limitCounterClass(eventData.eventProfile.length, EVENT_PROFILE_MAX)}`}>
+                      {eventData.eventProfile.length}/{EVENT_PROFILE_MAX}{eventData.eventProfile.length >= EVENT_PROFILE_MAX ? " (limit reached)" : ""}
                     </p>
                   </div>
                 </div>
@@ -1782,12 +1783,12 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
                     <Label className="text-slate-600 font-semibold">Job Summary <span className="text-blue-500">*</span></Label>
                     <Textarea
                       value={jobData.jobSummary}
-                      onChange={e => setJobData(prev => ({ ...prev, jobSummary: e.target.value.slice(0, JOB_SUMMARY_MAX) }))}
+                      onChange={e => setJobData(prev => ({ ...prev, jobSummary: clampAtWord(e.target.value, JOB_SUMMARY_MAX) }))}
                       className="min-h-[120px] bg-white border-slate-200 resize-none text-sm"
                       placeholder="Provide a summary of key duties, expectations..."
                     />
-                    <p className={`text-xs text-right mt-1 ${jobData.jobSummary.length >= JOB_SUMMARY_MAX ? 'text-blue-500 font-bold' : 'text-slate-400'}`}>
-                      {jobData.jobSummary.length}/{JOB_SUMMARY_MAX}
+                    <p className={`text-xs text-right mt-1 ${limitCounterClass(jobData.jobSummary.length, JOB_SUMMARY_MAX)}`}>
+                      {jobData.jobSummary.length}/{JOB_SUMMARY_MAX}{jobData.jobSummary.length >= JOB_SUMMARY_MAX ? " (limit reached)" : ""}
                     </p>
                   </div>
                   <div className="md:col-span-2">

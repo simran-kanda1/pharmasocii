@@ -4,98 +4,176 @@
       "collectionGroup": "eventsCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "featureSpotlightCancelPending", "order": "ASCENDING" },
-        { "fieldPath": "featureSpotlightAccessEnd", "order": "ASCENDING" }
+        {
+          "fieldPath": "featureSpotlightCancelPending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "featureSpotlightAccessEnd",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "jobsCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "featureSpotlightCancelPending", "order": "ASCENDING" },
-        { "fieldPath": "featureSpotlightAccessEnd", "order": "ASCENDING" }
+        {
+          "fieldPath": "featureSpotlightCancelPending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "featureSpotlightAccessEnd",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "consultingServicesCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "featureSpotlightCancelPending", "order": "ASCENDING" },
-        { "fieldPath": "featureSpotlightAccessEnd", "order": "ASCENDING" }
+        {
+          "fieldPath": "featureSpotlightCancelPending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "featureSpotlightAccessEnd",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "consultingCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "featureSpotlightCancelPending", "order": "ASCENDING" },
-        { "fieldPath": "featureSpotlightAccessEnd", "order": "ASCENDING" }
+        {
+          "fieldPath": "featureSpotlightCancelPending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "featureSpotlightAccessEnd",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "businessOfferingsCollection",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
-        { "fieldPath": "featureSpotlightCancelPending", "order": "ASCENDING" },
-        { "fieldPath": "featureSpotlightAccessEnd", "order": "ASCENDING" }
+        {
+          "fieldPath": "featureSpotlightCancelPending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "featureSpotlightAccessEnd",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "postsCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "archived", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "DESCENDING" }
+        {
+          "fieldPath": "archived",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "postsCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "authorId", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "DESCENDING" }
+        {
+          "fieldPath": "authorId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "commentsCollection",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
-        { "fieldPath": "archived", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "ASCENDING" }
+        {
+          "fieldPath": "archived",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "membersCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "accountStatus", "order": "ASCENDING" },
-        { "fieldPath": "spamBlockUntil", "order": "ASCENDING" }
+        {
+          "fieldPath": "accountStatus",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "spamBlockUntil",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "postsCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "authorId", "order": "ASCENDING" },
-        { "fieldPath": "archived", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "DESCENDING" }
+        {
+          "fieldPath": "authorId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "archived",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "notificationsCollection",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "type", "order": "ASCENDING" },
-        { "fieldPath": "postId", "order": "ASCENDING" },
-        { "fieldPath": "commentId", "order": "ASCENDING" }
+        {
+          "fieldPath": "type",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "postId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "commentId",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "verificationMirrors",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "userEmail", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "DESCENDING" }
+        {
+          "fieldPath": "userEmail",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
       ]
     }
   ],
@@ -104,16 +182,56 @@
       "collectionGroup": "planCollection",
       "fieldPath": "stripeSubscriptionId",
       "indexes": [
-        { "order": "ASCENDING", "queryScope": "COLLECTION" },
-        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
       ]
     },
     {
       "collectionGroup": "featuresCollection",
       "fieldPath": "stripeSubscriptionId",
       "indexes": [
-        { "order": "ASCENDING", "queryScope": "COLLECTION" },
-        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "planCollection",
+      "fieldPath": "active",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "featuresCollection",
+      "fieldPath": "active",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
       ]
     }
   ]

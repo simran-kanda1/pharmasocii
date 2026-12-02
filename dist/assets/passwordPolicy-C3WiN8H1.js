@@ -1,0 +1,1 @@
+function a(e){return{minLength:e.length>=8,uppercase:/[A-Z]/.test(e),lowercase:/[a-z]/.test(e),special:/[^A-Za-z0-9]/.test(e)}}function t(e){return Object.values(a(e)).every(Boolean)}const s="Password must include at least 8 characters, uppercase, lowercase, and a special character.";export{s as P,a as g,t as i};

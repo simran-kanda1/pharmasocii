@@ -242,17 +242,25 @@ export async function loadReportedComments(): Promise<AdminReportedCommentRow[]>
     memberById.set(d.id, d.data());
   }
 
-  const rows: AdminReportedCommentRow[] = [];
-  for (const r of commentReports) {
-    const data = r.data();
-    const postId = data.postId as string | undefined;
-    const commentId = data.commentId as string | undefined;
-    if (!postId || !commentId) continue;
+  // Fetch every report's post + comment in parallel instead of one report at a time.
+  const fetched = await Promise.all(
+    commentReports.map(async (r) => {
+      const data = r.data();
+      const postId = data.postId as string | undefined;
+      const commentId = data.commentId as string | undefined;
+      if (!postId || !commentId) return null;
+      const [postSnap, commentSnap] = await Promise.all([
+        getDoc(doc(db, "postsCollection", postId)),
+        getDoc(doc(db, "postsCollection", postId, "commentsCollection", commentId)),
+      ]);
+      return { r, data, postId, commentId, postSnap, commentSnap };
+    }),
+  );
 
-    const [postSnap, commentSnap] = await Promise.all([
-      getDoc(doc(db, "postsCollection", postId)),
-      getDoc(doc(db, "postsCollection", postId, "commentsCollection", commentId)),
-    ]);
+  const rows: AdminReportedCommentRow[] = [];
+  for (const item of fetched) {
+    if (!item) continue;
+    const { r, data, postId, commentId, postSnap, commentSnap } = item;
 
     const commentData = commentSnap.exists() ? commentSnap.data() : null;
     const postData = postSnap.exists() ? postSnap.data() : null;

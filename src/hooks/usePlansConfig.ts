@@ -30,6 +30,27 @@ export interface PlansConfig {
     groups: PlanGroup[];
 }
 
+/**
+ * The "up to N countries / categories" lines on plan cards are free text in the CMS and drifted
+ * from the real limits (Premium said "up to 3" countries while the limit is 15). Rewrite those
+ * two lines from maxCountries / maxCategories so the card always matches what's enforced.
+ */
+function limitText(n: number): string {
+    return n < 0 ? "Unlimited" : `up to ${n}`;
+}
+export function syncLimitFeatureText(plan: PlanItem): void {
+    if (!Array.isArray(plan.features)) return;
+    plan.features = plan.features.map((f) => {
+        if (/primary service countr/i.test(f) && Number.isFinite(plan.maxCountries) && plan.maxCountries !== 0) {
+            return `List primary service countries — ${limitText(plan.maxCountries)}`;
+        }
+        if (/specialized categor/i.test(f) && Number.isFinite(plan.maxCategories) && plan.maxCategories !== 0) {
+            return `Access to specialized categories — ${plan.maxCategories < 0 ? "Unlimited" : `list up to ${plan.maxCategories}`}`;
+        }
+        return f;
+    });
+}
+
 export const DEFAULT_PLANS_CONFIG: PlansConfig = {
     groups: [
         {
@@ -340,6 +361,7 @@ export function usePlansConfig() {
                     // Sort groups by order
                     if (data.groups) {
                         data.groups.sort((a, b) => (a.order || 0) - (b.order || 0));
+                        data.groups.forEach((g) => g.plans?.forEach(syncLimitFeatureText));
                     }
                     setConfig(data);
                 } else {
