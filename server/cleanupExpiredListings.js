@@ -127,9 +127,24 @@ export async function cleanupExpiredListings(options = {}) {
 
     const plansSnap = await db.collectionGroup("planCollection").get();
 
+    // Plans already cleaned up for their current period are skipped; without this every run
+    // re-checked ~600 long-ended plans against Stripe one by one and timed out.
+    const periodKey = (plan) => {
+        const v = plan.billingPeriodEnd || plan.cancelAt || plan.expiredAt || null;
+        const ms = v && typeof v.toMillis === "function" ? v.toMillis() : (v?.seconds ? v.seconds * 1000 : (v ? new Date(v).getTime() : 0));
+        return Number.isFinite(ms) ? ms : 0;
+    };
+    const markDone = (planDoc, plan) =>
+        planDoc.ref.set({ cleanupDoneForPeriodEnd: periodKey(plan) }, { merge: true }).catch(() => {});
+    let skippedDone = 0;
+
     for (const planDoc of plansSnap.docs) {
         const plan = planDoc.data() || {};
         if (isFirestorePlanBillingLive(plan)) continue;
+        if (plan.active === false && plan.cleanupDoneForPeriodEnd === periodKey(plan)) {
+            skippedDone += 1;
+            continue;
+        }
 
         const stripeSubId = plan.stripeSubscriptionId;
         if (stripe && stripeSubId && (await stripeSubscriptionStillLive(stripe, stripeSubId))) {
@@ -139,7 +154,10 @@ export async function cleanupExpiredListings(options = {}) {
         const partnerId = partnerIdFromPartnersPlanRef(planDoc.ref);
         const listingId = plan.listingId;
         const collectionName = plan.collectionName;
-        if (!partnerId || !listingId || !collectionName) continue;
+        if (!partnerId || !listingId || !collectionName) {
+            await markDone(planDoc, { ...plan, active: false });
+            continue;
+        }
 
         if (plan.active !== false || !plan.expiredAt) {
             await planDoc.ref.set(
@@ -166,10 +184,16 @@ export async function cleanupExpiredListings(options = {}) {
         if (anotherLivePlan) continue;
 
         const listingRef = await resolveListingDocRef(db, partnerId, collectionName, listingId);
-        if (!listingRef) continue;
+        if (!listingRef) {
+            await markDone(planDoc, plan);
+            continue;
+        }
 
         const listingSnap = await listingRef.get();
-        if (!listingSnap.exists) continue;
+        if (!listingSnap.exists) {
+            await markDone(planDoc, plan);
+            continue;
+        }
 
         const listingData = listingSnap.data() || {};
         const featureSubId = listingData.featureSpotlightStripeSubscriptionId
@@ -231,7 +255,8 @@ export async function cleanupExpiredListings(options = {}) {
                 { merge: true },
             );
         }
+        await markDone(planDoc, plan);
     }
 
-    return { updatedListings, updatedPlans };
+    return { updatedListings, updatedPlans, skippedDone };
 }

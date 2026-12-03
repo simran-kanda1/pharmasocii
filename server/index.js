@@ -5538,9 +5538,18 @@ async function syncPartnerPlansFromStripe(partnerId, options = {}) {
 async function syncAllPlansFromStripe() {
     const plansSnap = await db.collectionGroup("planCollection").get();
     const subIds = new Set();
+    // Plans that ended more than 30 days ago can't change anymore: don't ask Stripe about them every run.
+    const staleCutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const toMs = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : (v?.seconds ? v.seconds * 1000 : (v ? new Date(v).getTime() : 0)));
     for (const planDoc of plansSnap.docs) {
-        const subId = toStripeSubscriptionId(planDoc.data()?.stripeSubscriptionId);
-        if (subId) subIds.add(subId);
+        const plan = planDoc.data() || {};
+        const subId = toStripeSubscriptionId(plan.stripeSubscriptionId);
+        if (!subId) continue;
+        if (plan.active === false) {
+            const endedMs = toMs(plan.expiredAt) || toMs(plan.billingPeriodEnd) || toMs(plan.cancelAt);
+            if (endedMs && endedMs < staleCutoff) continue;
+        }
+        subIds.add(subId);
     }
 
     let synced = 0;
@@ -7006,6 +7015,7 @@ app.post("/api/sync-partner-billing", async (req, res) => {
  * Refresh all plan renewal dates from Stripe (safety net when webhooks are missed).
  * Header: x-cron-secret: process.env.CRON_SECRET
  */
+let syncSubscriptionBillingRunning = false;
 app.post("/api/cron/sync-subscription-billing", async (req, res) => {
     const expected = process.env.CRON_SECRET;
     if (!expected || req.headers["x-cron-secret"] !== expected) {
@@ -7014,13 +7024,18 @@ app.post("/api/cron/sync-subscription-billing", async (req, res) => {
     if (!admin.apps?.length) {
         return res.status(503).json({ error: "Firebase Admin not initialized" });
     }
-    try {
-        const result = await syncAllPlansFromStripe();
-        return res.json({ ok: true, ...result });
-    } catch (err) {
-        console.error("sync-subscription-billing:", err);
-        return res.status(500).json({ error: err.message || "Sync failed" });
+    // Reply right away and finish in the background (the scheduler gives up after ~110s).
+    if (syncSubscriptionBillingRunning) {
+        return res.status(202).json({ ok: true, alreadyRunning: true });
     }
+    syncSubscriptionBillingRunning = true;
+    res.status(202).json({ ok: true, started: true });
+    syncAllPlansFromStripe()
+        .then((result) => console.log("sync-subscription-billing done:", { ...result, errors: result.errors?.length || 0 }))
+        .catch((err) => console.error("sync-subscription-billing:", err))
+        .finally(() => {
+            syncSubscriptionBillingRunning = false;
+        });
 });
 
 /**
@@ -7028,6 +7043,7 @@ app.post("/api/cron/sync-subscription-billing", async (req, res) => {
  * Deactivates listings whose plan billing period has ended (e.g. auto-cancelled subscriptions).
  * Header: x-cron-secret: process.env.CRON_SECRET
  */
+let cleanupExpiredListingsRunning = false;
 app.post("/api/cron/cleanup-expired-listings", async (req, res) => {
     const expected = process.env.CRON_SECRET;
     if (!expected || req.headers["x-cron-secret"] !== expected) {
@@ -7036,13 +7052,19 @@ app.post("/api/cron/cleanup-expired-listings", async (req, res) => {
     if (!admin.apps?.length) {
         return res.status(503).json({ error: "Firebase Admin not initialized" });
     }
-    try {
-        const result = await cleanupExpiredListings({ stripe });
-        return res.json({ ok: true, ...result });
-    } catch (err) {
-        console.error("cleanup-expired-listings:", err);
-        return res.status(500).json({ error: err.message || "Cleanup failed" });
+    // Reply right away and finish in the background: the scheduler gives up after ~110s,
+    // and the first run after this change still has to work through every ended plan once.
+    if (cleanupExpiredListingsRunning) {
+        return res.status(202).json({ ok: true, alreadyRunning: true });
     }
+    cleanupExpiredListingsRunning = true;
+    res.status(202).json({ ok: true, started: true });
+    cleanupExpiredListings({ stripe })
+        .then((result) => console.log("cleanup-expired-listings done:", result))
+        .catch((err) => console.error("cleanup-expired-listings:", err))
+        .finally(() => {
+            cleanupExpiredListingsRunning = false;
+        });
 });
 
 /**
