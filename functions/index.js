@@ -4,13 +4,15 @@
  * Community: comment counts, spam thresholds, spam-block release.
  * Member emails: onMemberDocumentCreatedVerificationMirror (activation) +
  * requestVerificationEmailCc (resend) + sendPasswordResetEmail (forgot password).
- * Links are stored in verificationMirrors for admin; delivery is via SMTP templates.
+ * Activation emails and verification links stay on the admin log only until the
+ * account is activated, then they are removed. cleanupEmailLog sweeps leftovers.
  *
- * Partner emails: onPartnerEmailQueued (partnerEmailQueue) + onPartnerProfileUpdated
- * (primaryEmail / businessName / companyWebsite → pri+sec). Welcome/plan emails are
- * enqueued by the Stripe server after paid checkout.
+ * Partner emails: onPartnerEmailQueued (partnerEmailQueue) + onPartnerProfileUpdated.
+ * The admin log shows plan and profile-change emails only. cleanupEmailLog deletes
+ * partner log rows after 30 days. Welcome/plan emails are enqueued by the Stripe
+ * server after paid checkout.
  *
- * Deploy: cd functions && npm install && cd .. && firebase deploy --only functions,firestore:rules
+ * Deploy: cd functions && npm install && cd .. && firebase deploy --only functions,firestore:rules,firestore:indexes
  *
  * Production SMTP (required to deliver mail): set on Cloud Functions:
  *   SMTP_HOST=smtp.gmail.com  SMTP_PORT=465  SMTP_USER=...  SMTP_PASS=app-password  SMTP_FROM=...
@@ -437,6 +439,8 @@ async function sendAccountActivationEmail(userId, userEmail, userName, verifyLin
             toEmail: userEmail,
             payload: { userName: displayName, firstName, verifyLink },
             link: verifyLink,
+            userId,
+            audience: "member",
         });
         if (userId) {
             await updatePendingVerificationDoc(userId, {
@@ -453,7 +457,7 @@ async function sendAccountActivationEmail(userId, userEmail, userName, verifyLin
     }
 }
 
-async function sendCommunityEmail({ type, toEmail, payload, link }) {
+async function sendCommunityEmail({ type, toEmail, payload, link, userId, audience }) {
     if (!toEmail) return;
     const mergedPayload = {
         ...(payload || {}),
@@ -466,7 +470,7 @@ async function sendCommunityEmail({ type, toEmail, payload, link }) {
     );
     const ccTo = ccList.length ? ccList.join(", ") : null;
 
-    await db.collection("emailLogCollection").add({
+    const logEntry = {
         type,
         toEmail,
         subject,
@@ -475,7 +479,10 @@ async function sendCommunityEmail({ type, toEmail, payload, link }) {
         payload: payload || {},
         ccTo: ccTo || null,
         createdAt: FieldValue.serverTimestamp(),
-    });
+    };
+    if (userId) logEntry.userId = userId;
+    if (audience) logEntry.audience = audience;
+    await db.collection("emailLogCollection").add(logEntry);
 
     const host = process.env.SMTP_HOST;
     const port = parseInt(process.env.SMTP_PORT || "587", 10);
@@ -510,6 +517,165 @@ async function sendCommunityEmail({ type, toEmail, payload, link }) {
         return { logged: true, sent: false, reason: mailErr?.message || String(mailErr) };
     }
 }
+
+const PARTNER_EMAIL_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const PARTNER_EMAIL_LOG_TYPES = [
+    "partner_welcome",
+    "partner_plan_changed",
+    "partner_account_updated",
+    "partner_email_verification",
+];
+
+async function deleteDocRefs(refs) {
+    const unique = [];
+    const seen = new Set();
+    for (const ref of refs) {
+        if (!ref || seen.has(ref.path)) continue;
+        seen.add(ref.path);
+        unique.push(ref);
+    }
+    let deleted = 0;
+    let batch = db.batch();
+    let ops = 0;
+    for (const ref of unique) {
+        batch.delete(ref);
+        ops += 1;
+        deleted += 1;
+        if (ops >= 400) {
+            await batch.commit();
+            batch = db.batch();
+            ops = 0;
+        }
+    }
+    if (ops > 0) await batch.commit();
+    return deleted;
+}
+
+function emailLookupVariants(userEmail) {
+    const trimmed = String(userEmail || "").trim();
+    if (!trimmed) return [];
+    const lower = trimmed.toLowerCase();
+    return lower === trimmed ? [trimmed] : [trimmed, lower];
+}
+
+/** Drop activation emails and stored links once the member account is activated. */
+async function deleteMemberActivationEmailArtifacts({ userId, userEmail }) {
+    const refs = [];
+    for (const email of emailLookupVariants(userEmail)) {
+        const logs = await db.collection("emailLogCollection").where("toEmail", "==", email).limit(100).get();
+        logs.docs.forEach((d) => {
+            if (d.data()?.type === "account_activation") refs.push(d.ref);
+        });
+        const mirrors = await db.collection("verificationMirrors").where("userEmail", "==", email).limit(50).get();
+        mirrors.docs.forEach((d) => refs.push(d.ref));
+    }
+    if (userId) {
+        const logs = await db.collection("emailLogCollection").where("userId", "==", userId).limit(50).get();
+        logs.docs.forEach((d) => {
+            if (d.data()?.type === "account_activation") refs.push(d.ref);
+        });
+        const mirrors = await db.collection("verificationMirrors").where("userId", "==", userId).limit(50).get();
+        mirrors.docs.forEach((d) => refs.push(d.ref));
+    }
+    if (!refs.length) return 0;
+    return deleteDocRefs(refs);
+}
+
+/** True when Firebase Auth or the member profile says the account is activated. Unknown → false. */
+async function isAccountActivated({ userId, userEmail }) {
+    if (userId) {
+        try {
+            const user = await admin.auth().getUser(userId);
+            if (user.emailVerified) return true;
+        } catch (err) {
+            if (err?.code !== "auth/user-not-found") {
+                console.warn("isAccountActivated getUser", userId, err?.message || err);
+            }
+        }
+        const member = await db.collection("membersCollection").doc(userId).get();
+        if (member.exists) return member.data()?.emailVerified === true;
+    }
+    for (const email of emailLookupVariants(userEmail)) {
+        try {
+            const user = await admin.auth().getUserByEmail(email);
+            if (user.emailVerified) return true;
+            const member = await db.collection("membersCollection").doc(user.uid).get();
+            if (member.exists) return member.data()?.emailVerified === true;
+            return false;
+        } catch (err) {
+            if (err?.code === "auth/user-not-found") continue;
+            console.warn("isAccountActivated getUserByEmail", email, err?.message || err);
+            return false;
+        }
+    }
+    return false;
+}
+
+async function purgeExpiredPartnerEmailLogs() {
+    const cutoff = admin.firestore.Timestamp.fromDate(new Date(Date.now() - PARTNER_EMAIL_LOG_RETENTION_MS));
+    let total = 0;
+    for (const type of PARTNER_EMAIL_LOG_TYPES) {
+        const snap = await db
+            .collection("emailLogCollection")
+            .where("type", "==", type)
+            .where("createdAt", "<", cutoff)
+            .orderBy("createdAt", "asc")
+            .limit(200)
+            .get();
+        total += await deleteDocRefs(snap.docs.map((d) => d.ref));
+    }
+    const partnerAudience = await db
+        .collection("emailLogCollection")
+        .where("audience", "==", "partner")
+        .where("createdAt", "<", cutoff)
+        .orderBy("createdAt", "asc")
+        .limit(200)
+        .get();
+    total += await deleteDocRefs(partnerAudience.docs.map((d) => d.ref));
+    return total;
+}
+
+async function purgeActivatedMemberEmailLogs() {
+    const refs = [];
+    const logs = await db.collection("emailLogCollection").where("type", "==", "account_activation").limit(100).get();
+    for (const docSnap of logs.docs) {
+        const data = docSnap.data() || {};
+        const activated = await isAccountActivated({ userId: data.userId, userEmail: data.toEmail });
+        if (activated) refs.push(docSnap.ref);
+    }
+    const mirrors = await db.collection("verificationMirrors").orderBy("createdAt", "desc").limit(100).get();
+    for (const docSnap of mirrors.docs) {
+        const data = docSnap.data() || {};
+        const activated = await isAccountActivated({ userId: data.userId, userEmail: data.userEmail });
+        if (activated) refs.push(docSnap.ref);
+    }
+    return deleteDocRefs(refs);
+}
+
+/** Daily: drop activated member emails, and partner log rows older than 30 days. */
+exports.cleanupEmailLog = onSchedule(
+    {
+        schedule: "every 24 hours",
+        timeZone: "Etc/UTC",
+        retryCount: 1,
+        region: "us-central1",
+        timeoutSeconds: 180,
+    },
+    async () => {
+        try {
+            const partnerDeleted = await purgeExpiredPartnerEmailLogs();
+            console.log(`cleanupEmailLog: deleted ${partnerDeleted} expired partner email log row(s).`);
+        } catch (err) {
+            console.error("cleanupEmailLog partner retention failed", err);
+        }
+        try {
+            const activationDeleted = await purgeActivatedMemberEmailLogs();
+            console.log(`cleanupEmailLog: deleted ${activationDeleted} activated member email artifact(s).`);
+        } catch (err) {
+            console.error("cleanupEmailLog activation purge failed", err);
+        }
+    },
+);
 
 function getVerificationActionCodeSettings() {
     const base = APP_PUBLIC_URL.replace(/\/$/, "");
@@ -953,6 +1119,14 @@ exports.onMemberAccountStatusUpdated = onDocumentUpdated(
                 });
             } catch (verifyErr) {
                 console.error("pending verification clear failed", userId, verifyErr);
+            }
+            try {
+                await deleteMemberActivationEmailArtifacts({
+                    userId,
+                    userEmail: after.email || null,
+                });
+            } catch (cleanupErr) {
+                console.error("activation email log cleanup failed", userId, cleanupErr);
             }
         }
         if (normalizeMemberAccountStatus(before.accountStatus) === normalizeMemberAccountStatus(after.accountStatus)) {
@@ -1485,6 +1659,16 @@ exports.adminApproveMemberVerification = onCall(
             verifyLink: FieldValue.delete(),
             linkError: FieldValue.delete(),
         });
+        try {
+            let userEmail = memberSnap.exists ? memberSnap.data()?.email || null : null;
+            if (!userEmail) {
+                const userRecord = await admin.auth().getUser(userId);
+                userEmail = userRecord.email || null;
+            }
+            await deleteMemberActivationEmailArtifacts({ userId, userEmail });
+        } catch (cleanupErr) {
+            console.error("adminApproveMemberVerification email log cleanup", userId, cleanupErr);
+        }
         return { ok: true };
     }
 );
@@ -1495,7 +1679,7 @@ exports.adminListPendingVerifications = onCall({ region: "us-central1", cors: tr
     await assertAdmin(request.auth.uid);
     const snap = await db.collection("pendingVerifications")
         .where("status", "in", ["awaiting_verification", "link_ready", "link_unavailable"])
-        .limit(80)
+        .limit(200)
         .get();
     const rows = [];
     for (const docSnap of snap.docs) {
@@ -1503,9 +1687,11 @@ exports.adminListPendingVerifications = onCall({ region: "us-central1", cors: tr
         const userId = data.userId || docSnap.id;
         if (data.status === "verified" || data.status === "admin_approved") continue;
         let verified = false;
+        let authEmail = null;
         try {
             const userRecord = await admin.auth().getUser(userId);
             verified = Boolean(userRecord.emailVerified);
+            authEmail = userRecord.email || null;
         } catch (err) {
             console.warn("adminListPendingVerifications getUser", userId, err?.message || err);
         }
@@ -1519,6 +1705,14 @@ exports.adminListPendingVerifications = onCall({ region: "us-central1", cors: tr
                 verifyLink: FieldValue.delete(),
                 linkError: FieldValue.delete(),
             });
+            try {
+                await deleteMemberActivationEmailArtifacts({
+                    userId,
+                    userEmail: data.userEmail || authEmail,
+                });
+            } catch (cleanupErr) {
+                console.error("adminListPendingVerifications email log cleanup", userId, cleanupErr);
+            }
             continue;
         }
         const updatedAtMs = data.updatedAt?.toDate?.()?.getTime?.() || null;
@@ -1641,6 +1835,8 @@ exports.changePartnerPrimaryEmail = onCall({ region: "us-central1", cors: true }
                     siteUrl: getPartnerSiteUrl(),
                 },
                 link: verifyLink,
+                userId: uid,
+                audience: "partner",
             });
             await sendVerificationQaCc(newEmail, verifyLink);
         } catch (mailErr) {
@@ -1696,6 +1892,8 @@ async function sendPartnerEmailToRecipients({ type, partnerId, toEmails, payload
             type,
             toEmail,
             payload: { ...merged, partnerId: partnerId || null },
+            ...(partnerId ? { userId: partnerId } : {}),
+            audience: "partner",
         });
         results.push({ toEmail, ...result });
     }
@@ -1837,9 +2035,11 @@ exports.notifyPartnerPasswordChanged = onCall({ region: "us-central1", cors: tru
     if (!email) throw new HttpsError("failed-precondition", "No email on this account.");
 
     let firstName = "";
+    let audience = "member";
     try {
         const partnerSnap = await db.collection("partnersCollection").doc(uid).get();
         if (partnerSnap.exists) {
+            audience = "partner";
             const d = partnerSnap.data() || {};
             firstName = String(d.firstName || d.primaryName || "").trim().split(/\s+/)[0] || "";
         }
@@ -1854,6 +2054,8 @@ exports.notifyPartnerPasswordChanged = onCall({ region: "us-central1", cors: tru
             firstName,
             siteUrl: getPartnerSiteUrl(),
         },
+        userId: uid,
+        audience,
     });
     return { ok: true };
 });
