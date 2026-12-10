@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { authedFetch } from "@/lib/authedFetch";
-import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX, EVENT_PROFILE_MAX } from "@/lib/textLimits";
 import { useNavigate, useParams } from "react-router-dom";
 import { Building2, ArrowLeft, ArrowRight, ChevronRight, ChevronDown, Check, X, Info, Calendar, Briefcase, Users , FileText} from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -355,14 +355,14 @@ export default function AddListing() {
     const toggleSubcategorySelection = (cat: string, sub: string, hasSubSubs: boolean) => {
         const compositeKey = `${cat} > ${sub}`;
         if (hasSubSubs) { setSelectedSubcategories(prev => prev.filter(s => s !== compositeKey && s !== sub)); toggleExpandSubcategory(compositeKey); return; }
-        const isChecked = selectedSubcategories.includes(compositeKey) || selectedSubcategories.includes(sub);
+        const isChecked = selectedSubcategories.includes(compositeKey);
         if (isChecked) setSelectedSubcategories(prev => prev.filter(s => s !== compositeKey && s !== sub));
         else { if (!isCategoryLimitReached) setSelectedSubcategories(prev => [...prev, compositeKey]); }
     };
 
     const toggleSubSubcategorySelection = (cat: string, sub: string, subSub: string) => {
         const compositeKey = `${cat} > ${sub} > ${subSub}`;
-        const isChecked = selectedSubSubcategories.includes(compositeKey) || selectedSubSubcategories.includes(subSub);
+        const isChecked = selectedSubSubcategories.includes(compositeKey);
         if (isChecked) setSelectedSubSubcategories(prev => prev.filter(s => s !== compositeKey && s !== subSub));
         else { if (!isCategoryLimitReached) setSelectedSubSubcategories(prev => [...prev, compositeKey]); }
     };
@@ -795,11 +795,11 @@ export default function AddListing() {
                 const subLabel = getSubLabel(entry);
                 const isNested = isBusinessGroup && hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
-                if (selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel)) return true;
+                if (selectedSubcategories.includes(compositeSubKey)) return true;
                 if (isNested && entry.subSubcategories) {
                     return entry.subSubcategories.some((ss) => {
                         const compositeSsKey = `${cat} > ${subLabel} > ${ss}`;
-                        return selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ss);
+                        return selectedSubSubcategories.includes(compositeSsKey);
                     });
                 }
                 return false;
@@ -827,7 +827,7 @@ export default function AddListing() {
                                 const subLabel = getSubLabel(entry);
                                 const isNested = isBusinessGroup && hasSubSub(entry);
                                 const compositeSubKey = `${cat} > ${subLabel}`;
-                                const isSubChecked = selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel);
+                                const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);
                                 return (
                                     <div key={subLabel} className="flex flex-col">
@@ -837,7 +837,7 @@ export default function AddListing() {
                                                     {isSubExpanded ? <ChevronDown className="w-3.5 h-3.5" strokeWidth={2.75} /> : <ChevronRight className="w-3.5 h-3.5" strokeWidth={2.75} />}
                                                 </button>
                                             ) : <span className="w-3.5 h-3.5 flex-shrink-0" />}
-                                            <Checkbox id={`sub-${cat}-${subLabel}`} checked={isNested ? isSubExpanded : isSubChecked}
+                                            <Checkbox id={`sub-${cat}-${subLabel}`} checked={isNested ? (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
                                                 onCheckedChange={() => toggleSubcategorySelection(cat, subLabel, isNested || false)}
                                                 disabled={!isNested && !isSubChecked && isCategoryLimitReached}
                                                 className={`${isSubChecked ? "data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600" : ""}`} />
@@ -847,7 +847,7 @@ export default function AddListing() {
                                             <div className="ml-8 pl-3 border-l-2 border-primary/30 space-y-1 mb-1">
                                                 {[...(entry.subSubcategories || [])].sort((a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })).map((ssLabel: string) => {
                                                     const compositeSsKey = `${cat} > ${subLabel} > ${ssLabel}`;
-                                                    const isSSChecked = selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ssLabel);
+                                                    const isSSChecked = selectedSubSubcategories.includes(compositeSsKey);
                                                     return (
                                                         <div key={ssLabel} className="flex items-center gap-1.5 py-0.5">
                                                             <span className="w-3 h-3 flex-shrink-0" />
@@ -1174,8 +1174,8 @@ export default function AddListing() {
                                         </div>
                                         <div className="space-y-2 md:col-span-2">
                                             <Label>Event Profile <span className="text-blue-500">*</span></Label>
-                                            <Textarea value={eventData.eventProfile} onChange={e => setEventData(prev => ({ ...prev, eventProfile: clampAtWord(e.target.value) }))} required className="min-h-[160px] bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Describe the event and audience…" />
-                                            <p className={`text-xs text-right mt-1 ${limitCounterClass(eventData.eventProfile.length)}`}>{eventData.eventProfile.length}/{LISTING_DESCRIPTION_MAX}{eventData.eventProfile.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
+                                            <Textarea value={eventData.eventProfile} onChange={e => setEventData(prev => ({ ...prev, eventProfile: clampAtWord(e.target.value, EVENT_PROFILE_MAX) }))} required className="min-h-[160px] bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Describe the event and audience…" />
+                                            <p className={`text-xs text-right mt-1 ${limitCounterClass(eventData.eventProfile.length, EVENT_PROFILE_MAX)}`}>{eventData.eventProfile.length}/{EVENT_PROFILE_MAX}{eventData.eventProfile.length >= EVENT_PROFILE_MAX ? " (limit reached)" : ""}</p>
                                         </div>
                                     </div>
                                 )}

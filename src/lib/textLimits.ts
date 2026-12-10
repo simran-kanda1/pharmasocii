@@ -1,5 +1,8 @@
-/** Max length for event profiles and job summaries. */
+/** Max length for job summaries. */
 export const LISTING_DESCRIPTION_MAX = 2000;
+
+/** Max length for event profiles. */
+export const EVENT_PROFILE_MAX = 500;
 
 /**
  * Keeps text within `max` characters. If it has to cut (e.g. a long paste),

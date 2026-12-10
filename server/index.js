@@ -3030,7 +3030,22 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
             try {
                 const existingTxn = await db.collection("transactionsCollection")
                     .where("sessionId", "==", session.id).limit(1).get();
-                if (existingTxn.empty) {
+                // An abandoned checkout for a listing that was paid through another checkout since
+                // is not a payment problem: don't log it as one.
+                let paidSinceSession = false;
+                if (meta.listingId) {
+                    const sessionCreatedMs = (session.created || 0) * 1000;
+                    const paidSnap = await db.collection("transactionsCollection")
+                        .where("listingId", "==", meta.listingId).get().catch(() => ({ docs: [] }));
+                    paidSinceSession = paidSnap.docs.some((d) => {
+                        const x = d.data() || {};
+                        if (String(x.status || "").toLowerCase() !== "succeeded") return false;
+                        if (Boolean(x.featureId) !== Boolean(meta.featureId)) return false;
+                        const ms = x.createdAt && typeof x.createdAt.toMillis === "function" ? x.createdAt.toMillis() : 0;
+                        return !sessionCreatedMs || ms >= sessionCreatedMs - 10 * 60 * 1000;
+                    });
+                }
+                if (existingTxn.empty && !paidSinceSession) {
                     let detailSource = null;
                     if (partnerId && meta.listingId && meta.collectionName) {
                         const lRef = await resolveListingDocRef(partnerId, meta.collectionName, meta.listingId);
@@ -8047,6 +8062,7 @@ app.post("/api/cancel-plan", async (req, res) => {
 
             const listingPatch = {
                 featureSpotlightCancelPending: true,
+                featureSpotlightCancelRequestedAt: admin.firestore.FieldValue.serverTimestamp(),
                 featureSpotlightCancelScope: "feature",
                 featureSpotlightAccessEnd: accessEnd,
                 featureSpotlightPaidThrough: accessEnd,
@@ -8066,6 +8082,7 @@ app.post("/api/cancel-plan", async (req, res) => {
                 await fDoc.ref.set(
                     {
                         cancelPending: true,
+                        cancelRequestedAt: new Date(),
                         accessThrough: accessEnd,
                         cancelScope: "feature",
                         active: true,
@@ -9207,6 +9224,7 @@ app.post("/api/admin/create-partner", async (req, res) => {
             linkedInProfileLink: linkedinProfile || null,
             linkedin: linkedinProfile || null,
             profileHtml: profileHtml || null,
+            companyProfileText: (profileHtml || "").slice(0, 1000),
             addressHtml: addressHtml || null,
             status: resolvedStatus,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),

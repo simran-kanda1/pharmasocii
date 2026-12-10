@@ -306,3 +306,23 @@ export function downloadSingleTransactionInvoicePdf(
 }
 
 
+
+/** Generic table export (any list of flat records) for admin tables like Upcoming Renewals. */
+export function downloadRecordsCsv(records: Record<string, string | number>[], baseName: string): void {
+    if (records.length === 0) return;
+    const headers = Object.keys(records[0]);
+    const lines = [headers.map(escapeCsvCell).join(",")];
+    for (const rec of records) {
+        lines.push(headers.map((h) => escapeCsvCell(String(rec[h] ?? ""))).join(","));
+    }
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    triggerBlobDownload(blob, `${baseName}-${fileStamp()}.csv`);
+}
+
+export function downloadRecordsExcel(records: Record<string, string | number>[], baseName: string, sheetName = "Sheet1"): void {
+    if (records.length === 0) return;
+    const ws = XLSX.utils.json_to_sheet(records);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+    XLSX.writeFile(wb, `${baseName}-${fileStamp()}.xlsx`);
+}

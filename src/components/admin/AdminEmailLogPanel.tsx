@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
-import { collection, doc, getDocs, limit, orderBy, query, updateDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, where } from "firebase/firestore";
 import { db } from "@/firebase";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { adminApproveMemberVerification, adminListPendingVerifications } from "@/lib/adminCommunityCallables";
+
+const PARTNER_VISIBLE_TYPES = new Set(["partner_plan_changed", "partner_account_updated"]);
+const EMAIL_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 type EmailRow = {
   id: string;
@@ -14,6 +17,7 @@ type EmailRow = {
   link?: string;
   ccTo?: string;
   userId?: string;
+  audience?: string;
   createdAt?: { toDate: () => Date };
 };
 
@@ -26,6 +30,50 @@ type ActivationLinkRow = {
   ccTo?: string;
   createdAt?: { toDate: () => Date };
 };
+
+function normalizeEmail(value?: string) {
+  return (value || "").trim().toLowerCase();
+}
+
+function createdAtMs(createdAt?: { toDate: () => Date }) {
+  if (!createdAt?.toDate) return null;
+  const ms = createdAt.toDate().getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function isOlderThanRetention(createdAt?: { toDate: () => Date }) {
+  const ms = createdAtMs(createdAt);
+  if (ms == null) return false;
+  return Date.now() - ms > EMAIL_LOG_RETENTION_MS;
+}
+
+function isPartnerActivationSource(source?: string) {
+  return String(source || "").startsWith("partner_");
+}
+
+async function memberIsVerified(userId: string) {
+  const memberSnap = await getDoc(doc(db, "membersCollection", userId));
+  return memberSnap.exists() && memberSnap.data()?.emailVerified === true;
+}
+
+async function emailBelongsToVerifiedMember(email: string) {
+  const variants = Array.from(new Set([email.trim(), email.trim().toLowerCase()].filter(Boolean)));
+  for (const variant of variants) {
+    const snap = await getDocs(query(collection(db, "membersCollection"), where("email", "==", variant), limit(5)));
+    if (snap.empty) continue;
+    return snap.docs.every((d) => d.data()?.emailVerified === true);
+  }
+  return false;
+}
+
+async function emailBelongsToPartner(email: string) {
+  const variants = Array.from(new Set([email.trim(), email.trim().toLowerCase()].filter(Boolean)));
+  for (const variant of variants) {
+    const snap = await getDocs(query(collection(db, "partnersCollection"), where("primaryEmail", "==", variant), limit(1)));
+    if (!snap.empty) return true;
+  }
+  return false;
+}
 
 export function AdminEmailLogPanel() {
   const [emails, setEmails] = useState<EmailRow[]>([]);
@@ -40,72 +88,137 @@ export function AdminEmailLogPanel() {
     (async () => {
       setLoading(true);
       try {
-        // Sync Firestore pendingVerifications against Firebase Auth first if callable is deployed
-        await adminListPendingVerifications().catch(() => null);
-
-        const [eSnap, mSnap, membersSnap, pendingSnap] = await Promise.all([
-          getDocs(query(collection(db, "emailLogCollection"), orderBy("createdAt", "desc"), limit(50))),
-          getDocs(query(collection(db, "verificationMirrors"), orderBy("createdAt", "desc"), limit(50))),
-          getDocs(collection(db, "membersCollection")),
-          getDocs(collection(db, "pendingVerifications")),
+        const retentionCutoff = new Date(Date.now() - EMAIL_LOG_RETENTION_MS);
+        const [recentSnap, activationSnap, mirrorSnap] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, "emailLogCollection"),
+              where("createdAt", ">=", retentionCutoff),
+              orderBy("createdAt", "desc"),
+              limit(400),
+            ),
+          ),
+          getDocs(query(collection(db, "emailLogCollection"), where("type", "==", "account_activation"), limit(80))),
+          getDocs(query(collection(db, "verificationMirrors"), orderBy("createdAt", "desc"), limit(80))),
         ]);
         if (cancelled) return;
 
-        const activatedEmails = new Set<string>();
-        const activatedUserIds = new Set<string>();
+        const merged = new Map<string, EmailRow>();
+        for (const snap of [recentSnap, activationSnap]) {
+          snap.docs.forEach((d) => merged.set(d.id, { id: d.id, ...d.data() } as EmailRow));
+        }
+        const allEmails = Array.from(merged.values());
+        const links = mirrorSnap.docs.map((d) => ({ id: d.id, ...d.data() } as ActivationLinkRow));
+
+        let unverifiedEmails = new Set<string>();
+        let unverifiedIds = new Set<string>();
+        let usedQueue = false;
+        const pendingEmailToUserId: Record<string, string> = {};
+        try {
+          const pending = await adminListPendingVerifications();
+          usedQueue = true;
+          for (const row of pending.data.rows || []) {
+            const email = normalizeEmail(row.userEmail || undefined);
+            if (email) unverifiedEmails.add(email);
+            if (row.userId) unverifiedIds.add(row.userId);
+            if (email && row.userId) pendingEmailToUserId[email] = row.userId;
+          }
+        } catch (queueErr) {
+          console.warn("Could not load unverified activation queue", queueErr);
+        }
+        if (cancelled) return;
+
+        // Email -> userId map so the manual "Approve" button can find the account.
         const emailToUserId: Record<string, string> = {};
+        const addMapping = (email?: string, uid?: string) => {
+          const em = normalizeEmail(email);
+          if (em && uid && !emailToUserId[em]) emailToUserId[em] = uid;
+        };
+        for (const [em, uid] of Object.entries(pendingEmailToUserId)) addMapping(em, uid);
+        for (const row of allEmails) addMapping(row.toEmail, row.userId);
+        for (const link of links) addMapping(link.userEmail, link.userId);
 
-        membersSnap.docs.forEach((mDoc) => {
-          const d = mDoc.data() || {};
-          const em = String(d.email || "").trim().toLowerCase();
-          if (em) {
-            emailToUserId[em] = mDoc.id;
+        const verifiedIds = new Set<string>();
+        const verifiedEmails = new Set<string>();
+        if (!usedQueue) {
+          const ids = new Set<string>();
+          for (const row of allEmails) {
+            if (row.type === "account_activation" && row.userId) ids.add(row.userId);
           }
-          if (d.emailVerified === true) {
-            activatedUserIds.add(mDoc.id);
-            if (d.userId) activatedUserIds.add(String(d.userId));
-            if (em) activatedEmails.add(em);
+          for (const link of links) {
+            if (link.userId) ids.add(link.userId);
           }
-        });
+          await Promise.all(
+            Array.from(ids).map(async (uid) => {
+              if (await memberIsVerified(uid)) verifiedIds.add(uid);
+            }),
+          );
+          const emailsToCheck = new Set<string>();
+          for (const row of allEmails) {
+            if (row.type !== "account_activation" || !row.toEmail) continue;
+            if (row.userId && verifiedIds.has(row.userId)) continue;
+            if (row.userId && ids.has(row.userId)) continue;
+            emailsToCheck.add(row.toEmail.trim());
+          }
+          for (const link of links) {
+            if (!link.userEmail) continue;
+            if (link.userId && (verifiedIds.has(link.userId) || ids.has(link.userId))) continue;
+            emailsToCheck.add(link.userEmail.trim());
+          }
+          await Promise.all(
+            Array.from(emailsToCheck).map(async (email) => {
+              if (await emailBelongsToVerifiedMember(email)) verifiedEmails.add(normalizeEmail(email));
+            }),
+          );
+        }
+        if (cancelled) return;
 
-        pendingSnap.docs.forEach((pDoc) => {
-          const d = pDoc.data() || {};
-          const uid = String(d.userId || pDoc.id || "").trim();
-          const em = String(d.userEmail || "").trim().toLowerCase();
-          if (em && uid && !emailToUserId[em]) {
-            emailToUserId[em] = uid;
+        const stillUnverified = (email?: string, userId?: string) => {
+          const normalized = normalizeEmail(email);
+          const uid = userId || "";
+          if (usedQueue) {
+            return Boolean((normalized && unverifiedEmails.has(normalized)) || (uid && unverifiedIds.has(uid)));
           }
-          if (d.status === "admin_approved" || d.status === "verified") {
-            if (uid) activatedUserIds.add(uid);
-            if (em) activatedEmails.add(em);
-          }
-        });
+          if (uid && verifiedIds.has(uid)) return false;
+          if (normalized && verifiedEmails.has(normalized)) return false;
+          return true;
+        };
+
+        const partnerPasswordEmails = new Set<string>();
+        const passwordLookups = new Set<string>();
+        for (const row of allEmails) {
+          if (row.type !== "password_changed" || !row.toEmail) continue;
+          if (row.audience === "partner" || row.audience === "member") continue;
+          passwordLookups.add(row.toEmail.trim());
+        }
+        await Promise.all(
+          Array.from(passwordLookups).map(async (email) => {
+            if (await emailBelongsToPartner(email)) partnerPasswordEmails.add(normalizeEmail(email));
+          }),
+        );
+        if (cancelled) return;
+
+        const visibleEmails = allEmails
+          .filter((row) => {
+            if (row.type === "account_activation") return stillUnverified(row.toEmail, row.userId);
+            if (row.type === "password_changed") {
+              if (row.audience === "partner") return false;
+              if (row.audience !== "member" && partnerPasswordEmails.has(normalizeEmail(row.toEmail))) return false;
+              return true;
+            }
+            if (PARTNER_VISIBLE_TYPES.has(row.type || "")) return !isOlderThanRetention(row.createdAt);
+            if ((row.type || "").startsWith("partner_") || row.audience === "partner") return false;
+            return true;
+          })
+          .sort((a, b) => (createdAtMs(b.createdAt) || 0) - (createdAtMs(a.createdAt) || 0));
 
         setUnverifiedUserByEmail(emailToUserId);
-
-        // Only show emails for accounts that are NOT activated
-        const filteredEmails = eSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as EmailRow))
-          .filter((row) => {
-            const em = String(row.toEmail || "").trim().toLowerCase();
-            const uid = String(row.userId || (em ? emailToUserId[em] : "") || "").trim();
-            if (em && activatedEmails.has(em)) return false;
-            if (uid && activatedUserIds.has(uid)) return false;
-            return true;
-          });
-
-        const filteredLinks = mSnap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as ActivationLinkRow))
-          .filter((row) => {
-            const em = String(row.userEmail || "").trim().toLowerCase();
-            const uid = String(row.userId || (em ? emailToUserId[em] : "") || "").trim();
-            if (em && activatedEmails.has(em)) return false;
-            if (uid && activatedUserIds.has(uid)) return false;
-            return true;
-          });
-
-        setEmails(filteredEmails);
-        setActivationLinks(filteredLinks);
+        setEmails(visibleEmails);
+        setActivationLinks(
+          links.filter(
+            (link) => !isPartnerActivationSource(link.source) && stillUnverified(link.userEmail, link.userId),
+          ),
+        );
       } catch (e) {
         console.error(e);
       } finally {
@@ -163,7 +276,8 @@ export function AdminEmailLogPanel() {
           <div>
             <CardTitle className="text-base">Transactional email log (Unactivated Accounts)</CardTitle>
             <CardDescription>
-              Showing only emails for accounts that are not yet activated. Once activated, they disappear automatically.
+              Member activation emails stay on this list until the account is activated. Partner entries are plan
+              and profile changes only, and those are removed after 30 days.
             </CardDescription>
           </div>
           <Button type="button" variant="outline" size="sm" onClick={() => setRefreshKey((k) => k + 1)}>
@@ -174,7 +288,7 @@ export function AdminEmailLogPanel() {
           {loading ? (
             <p className="text-sm text-muted-foreground">Loading…</p>
           ) : emails.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No pending emails for unactivated accounts.</p>
+            <p className="text-sm text-muted-foreground">No emails to show.</p>
           ) : (
             <ul className="space-y-3 max-h-[420px] overflow-y-auto">
               {emails.map((row) => {

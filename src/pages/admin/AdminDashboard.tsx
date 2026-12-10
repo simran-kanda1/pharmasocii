@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { upgradeLegacySelections } from "@/lib/categorySelection";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -149,6 +150,7 @@ import {
   downloadPartnerTransactionsExcel,
   downloadPartnerTransactionsPdf,
   downloadSingleTransactionInvoicePdf,
+  downloadRecordsExcel,
 } from "@/lib/transactionExport";
 
 type AdminTab =
@@ -173,7 +175,6 @@ type AdminTab =
   | "audit"
   | "memberAudit";
 type ListingFilter = "all" | "active" | "approved" | "cancelled" | "expired" | "incomplete_payment" | "payment_error" | "pending_payment" | "disabled" | "pending";
-const COMPANY_PROFILE_MAX_LENGTH = 1000;
 
 type PartnerRecord = {
   id: string;
@@ -266,6 +267,8 @@ function MultiSelectDropdown({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [showAllSelected, setShowAllSelected] = useState(false);
+  const PREVIEW_COUNT = 4;
 
   const filteredItems = useMemo(() => {
     return items.filter((item) =>
@@ -290,7 +293,11 @@ function MultiSelectDropdown({
           {selected.length === 0 ? (
             <span className="text-slate-400">{placeholder || `Select ${label.toLowerCase()}...`}</span>
           ) : (
-            [...selected].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })).map((item) => (
+            <>
+            {(() => {
+              const sortedSel = [...selected].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+              return showAllSelected ? sortedSel : sortedSel.slice(0, PREVIEW_COUNT);
+            })().map((item) => (
               <span
                 key={item}
                 className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 bg-blue-50 text-blue-700 text-xs font-medium rounded border border-blue-100"
@@ -309,7 +316,20 @@ function MultiSelectDropdown({
                   </button>
                 )}
               </span>
-            ))
+            ))}
+            {selected.length > PREVIEW_COUNT && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowAllSelected((v) => !v);
+                }}
+                className="text-xs font-medium text-blue-600 hover:underline px-1"
+              >
+                {showAllSelected ? "See less" : `See more (+${selected.length - PREVIEW_COUNT})`}
+              </button>
+            )}
+            </>
           )}
         </div>
         {!disabled && <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0" />}
@@ -384,6 +404,7 @@ function CategoryTreeDropdown({
   const [open, setOpen] = useState(false);
   const [expandedCats, setExpandedCats] = useState<string[]>([]);
   const [expandedSubs, setExpandedSubs] = useState<string[]>([]);
+  const [showAllGroups, setShowAllGroups] = useState(false);
 
   const catDict = useMemo(() => {
     return getCategoriesForGroup(selectedGroup);
@@ -401,11 +422,11 @@ function CategoryTreeDropdown({
             const subLabel = getSubLabel(subEntry);
             const subSubSelected =
               hasSubSub(subEntry) &&
-              subEntry.subSubcategories?.some((ss) => selectedSubSubcategories.includes(ss));
-            const subSelected = selectedSubcategories.includes(subLabel);
+              subEntry.subSubcategories?.some((ss) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`));
+            const subSelected = selectedSubcategories.includes(`${cat} > ${subLabel}`);
             if (subSelected || subSubSelected) {
               if (hasSubSub(subEntry) && subSubSelected) {
-                autoSubs.push(subLabel);
+                autoSubs.push(`${cat} > ${subLabel}`);
               }
               return true;
             }
@@ -420,6 +441,20 @@ function CategoryTreeDropdown({
       setExpandedSubs(autoSubs);
     }
   }, [open, catDict]);
+
+  // Rewrite older parent-less values into full paths once the category list is loaded.
+  useEffect(() => {
+    if (!catDict) return;
+    const upgraded = upgradeLegacySelections(catDict as any, selectedCategories, selectedSubcategories, selectedSubSubcategories);
+    if (upgraded.changed) {
+      onChange({
+        selectedCategories: upgraded.selectedCategories,
+        selectedSubcategories: upgraded.selectedSubcategories,
+        selectedSubSubcategories: upgraded.selectedSubSubcategories,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catDict]);
 
   if (!catDict) return null;
 
@@ -455,7 +490,7 @@ function CategoryTreeDropdown({
       );
     } else {
       const current = [...selectedSubcategories];
-      const isChecked = current.includes(compositeKey) || current.includes(sub);
+      const isChecked = current.includes(compositeKey);
       const updated = isChecked
         ? current.filter((s) => s !== compositeKey && s !== sub)
         : [...current, compositeKey];
@@ -470,7 +505,7 @@ function CategoryTreeDropdown({
   const toggleSubSubcategorySelection = (cat: string, sub: string, subSub: string) => {
     const compositeKey = `${cat} > ${sub} > ${subSub}`;
     const current = [...selectedSubSubcategories];
-    const isChecked = current.includes(compositeKey) || current.includes(subSub);
+    const isChecked = current.includes(compositeKey);
     const updated = isChecked
       ? current.filter((ss) => ss !== compositeKey && ss !== subSub)
       : [...current, compositeKey];
@@ -485,6 +520,88 @@ function CategoryTreeDropdown({
     selectedCategories.length > 0 ||
     selectedSubcategories.length > 0 ||
     selectedSubSubcategories.length > 0;
+
+  if (disabled) {
+    // Read-only: group the selection the same way the form does (Category > Sub > Sub-sub).
+    const byLabel = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
+    const tree = new Map<string, Map<string, string[]>>();
+    const ensureCat = (c: string) => {
+      if (!tree.has(c)) tree.set(c, new Map());
+      return tree.get(c)!;
+    };
+    selectedCategories.forEach((c) => ensureCat(c));
+    selectedSubcategories.forEach((s) => {
+      const parts = s.split(" > ");
+      if (parts.length >= 2) {
+        const subs = ensureCat(parts[0]);
+        if (!subs.has(parts[1])) subs.set(parts[1], []);
+      } else {
+        const subs = ensureCat("Other");
+        if (!subs.has(s)) subs.set(s, []);
+      }
+    });
+    selectedSubSubcategories.forEach((ss) => {
+      const parts = ss.split(" > ");
+      if (parts.length >= 3) {
+        const subs = ensureCat(parts[0]);
+        const list = subs.get(parts[1]) || [];
+        if (!list.includes(parts[2])) list.push(parts[2]);
+        subs.set(parts[1], list);
+      } else {
+        const subs = ensureCat("Other");
+        if (!subs.has(ss)) subs.set(ss, []);
+      }
+    });
+    const cats = Array.from(tree.keys()).sort(byLabel);
+    const PREVIEW_GROUPS = 4;
+    const visibleCats = showAllGroups ? cats : cats.slice(0, PREVIEW_GROUPS);
+    return (
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-slate-500">Categories, Subcategories & Sub-Subcategories</p>
+        <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+          {cats.length === 0 ? (
+            <span className="text-slate-400">No categories selected.</span>
+          ) : (
+            <ul className="space-y-2">
+              {visibleCats.map((cat) => {
+                const subs = Array.from(tree.get(cat)!.entries()).sort(([a], [b]) => byLabel(a, b));
+                return (
+                  <li key={cat}>
+                    <p className="font-semibold text-slate-800">{cat}</p>
+                    {subs.length > 0 && (
+                      <ul className="mt-1 ml-3 space-y-1 border-l border-slate-200 pl-3">
+                        {subs.map(([sub, subSubs]) => (
+                          <li key={sub}>
+                            <p className="text-slate-700">{sub}</p>
+                            {subSubs.length > 0 && (
+                              <ul className="mt-0.5 ml-3 space-y-0.5 border-l border-slate-200 pl-3">
+                                {[...subSubs].sort(byLabel).map((ss) => (
+                                  <li key={ss} className="text-xs text-slate-500">{ss}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {cats.length > PREVIEW_GROUPS && (
+            <button
+              type="button"
+              onClick={() => setShowAllGroups((v) => !v)}
+              className="mt-2 text-xs font-medium text-blue-600 hover:underline"
+            >
+              {showAllGroups ? "See less" : `See more (+${cats.length - PREVIEW_GROUPS} categories)`}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-1 relative">
@@ -531,8 +648,9 @@ function CategoryTreeDropdown({
                   <span
                     key={s}
                     className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 bg-green-50 text-green-700 text-xs font-semibold rounded border border-green-100 animate-fadeIn"
+                    title={parts.join(" › ")}
                   >
-                    {leaf}
+                    {parts.length >= 2 ? <><span className="font-normal text-green-600/80">{parts[0]} ›</span>&nbsp;{leaf}</> : leaf}
                     {!disabled && (
                       <button
                         type="button"
@@ -556,8 +674,9 @@ function CategoryTreeDropdown({
                   <span
                     key={ss}
                     className="inline-flex items-center gap-1 pl-2 pr-1.5 py-0.5 bg-purple-50 text-purple-700 text-xs font-semibold rounded border border-purple-100 animate-fadeIn"
+                    title={parts.join(" › ")}
                   >
-                    {leaf}
+                    {parts.length >= 3 ? <><span className="font-normal text-purple-600/80">{parts[0]} › {parts[1]} ›</span>&nbsp;{leaf}</> : leaf}
                     {!disabled && (
                       <button
                         type="button"
@@ -597,11 +716,11 @@ function CategoryTreeDropdown({
                 const subLabel = getSubLabel(entry);
                 const isNested = isBusinessGroup && hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
-                if (selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel)) return true;
+                if (selectedSubcategories.includes(compositeSubKey)) return true;
                 if (isNested && entry.subSubcategories) {
                   return entry.subSubcategories.some((ss) => {
                     const compositeSsKey = `${cat} > ${subLabel} > ${ss}`;
-                    return selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ss);
+                    return selectedSubSubcategories.includes(compositeSsKey);
                   });
                 }
                 return false;
@@ -650,7 +769,7 @@ function CategoryTreeDropdown({
                         const subLabel = getSubLabel(entry);
                         const isNested = isBusinessGroup && hasSubSub(entry);
                         const compositeSubKey = `${cat} > ${subLabel}`;
-                        const isSubChecked = selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel);
+                        const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                         const isSubExpanded = expandedSubs.includes(compositeSubKey) || expandedSubs.includes(subLabel);
 
                         return (
@@ -674,7 +793,7 @@ function CategoryTreeDropdown({
 
                               <Checkbox
                                 id={`admin-sub-${cat}-${subLabel}`}
-                                checked={isNested ? isSubExpanded : isSubChecked}
+                                checked={isNested ? (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
                                 onCheckedChange={() => toggleSubcategorySelection(cat, subLabel, isNested)}
                                 className={`${isSubChecked ? "data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600" : ""}`}
                               />
@@ -691,7 +810,7 @@ function CategoryTreeDropdown({
                               <div className="ml-6 pl-3 border-l border-blue-500/20 space-y-0.5 mb-1">
                                 {[...(entry.subSubcategories || [])].sort((a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })).map((ssLabel: string) => {
                                   const compositeSsKey = `${cat} > ${subLabel} > ${ssLabel}`;
-                                  const isSsChecked = selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ssLabel);
+                                  const isSsChecked = selectedSubSubcategories.includes(compositeSsKey);
                                   return (
                                     <div key={ssLabel} className="flex items-center gap-2 py-0.5">
                                       <Checkbox
@@ -1248,7 +1367,7 @@ export default function AdminDashboard() {
       businessName: partner.businessName || partner.companyName || "",
       companyWebsite: partner.companyWebsite || (partner as any).website || "",
       businessPhone: partner.businessPhone || (partner as any).phone || partner.phoneNumber || "",
-      linkedinProfile: partner.linkedinProfile || (partner as any).linkedin || "",
+      linkedinProfile: (partner as any).linkedInProfileLink || partner.linkedinProfile || (partner as any).linkedin || "",
       businessAddress: partner.businessAddress || (partner as any).addressHtml || (partner as any).address || "",
       businessCountry: partner.businessCountry || (partner as any).country || "",
       companyProfileText: partner.companyProfileText || (partner as any).profileHtml || (partner as any).companyProfile || "",
@@ -2176,8 +2295,8 @@ export default function AdminDashboard() {
       listing.linkedin ||
       (listing as any).linkedIn ||
       listing.linkedInJob ||
-      partner?.linkedinProfile ||
       partner?.linkedInProfileLink ||
+      partner?.linkedinProfile ||
       partner?.linkedin ||
       (partner as any)?.linkedIn ||
       "";
@@ -2563,14 +2682,15 @@ export default function AdminDashboard() {
             listing.lastPaymentReceivedAt ||
             listing.stripeSubscriptionId ||
             (listing as any).createdByAdmin ||
+            (partner as any)?.createdByAdmin ||
             listing.status === "Approved" ||
             listing.status === "Active" ||
             listing.active === true
         );
 
+      // Only a real cancellation (admin or partner pressed Cancel) gets a cancel date.
+      // A plan that simply expired or ended for nonpayment has an expiry date, not a cancel date.
       const isPlanCancelled =
-        effectivePlanStatus === "Cancelled" ||
-        Boolean((plan as any)?.cancelAtPeriodEnd) ||
         Boolean((plan as any)?.cancelledAt) ||
         Boolean((plan as any)?.canceledAt) ||
         Boolean((listing as any)?.cancelledAt) ||
@@ -2581,7 +2701,6 @@ export default function AdminDashboard() {
           (plan as any)?.canceledAt ||
           (listing as any)?.cancelledAt ||
           (listing as any)?.canceledAt ||
-          (plan as any)?.updatedAt ||
           null
         : null;
 
@@ -2609,29 +2728,51 @@ export default function AdminDashboard() {
             (listing as any).createdByAdmin
         );
 
+      // Same rule as plans: a cancel date only when the feature (or the plan it came with) was cancelled.
+      const featureEndsWithCancelledPlan =
+        ((feature as any)?.cancelScope === "plan" || (feature as any)?.source === "included_plan") && isPlanCancelled;
       const isFeatureCancelled =
-        featureStatus === "Cancelled" ||
-        Boolean((feature as any)?.cancelPending) ||
-        Boolean((feature as any)?.cancelAtPeriodEnd) ||
-        Boolean((listing as any)?.featureSpotlightCancelPending) ||
         Boolean((feature as any)?.cancelledAt) ||
         Boolean((feature as any)?.canceledAt) ||
-        Boolean((feature as any)?.deactivatedAt) ||
-        Boolean(
-          ((feature as any)?.cancelScope === "plan" || (feature as any)?.source === "included_plan") &&
-          isPlanCancelled
-        );
+        Boolean((feature as any)?.cancelRequestedAt) ||
+        Boolean((listing as any)?.featureSpotlightCancelRequestedAt) ||
+        Boolean((feature as any)?.cancelPending) ||
+        Boolean((listing as any)?.featureSpotlightCancelPending) ||
+        featureEndsWithCancelledPlan;
 
       const resolvedFeatureCancelDate = isFeatureCancelled
         ? (feature as any)?.cancelledAt ||
           (feature as any)?.canceledAt ||
-          (feature as any)?.deactivatedAt ||
-          ((feature as any)?.cancelScope === "plan" || (feature as any)?.source === "included_plan"
-            ? (plan as any)?.cancelledAt || (plan as any)?.canceledAt || (listing as any)?.cancelledAt
-            : null) ||
-          (feature as any)?.updatedAt ||
+          (feature as any)?.cancelRequestedAt ||
+          (listing as any)?.featureSpotlightCancelRequestedAt ||
+          (featureEndsWithCancelledPlan ? planCancelledOn : null) ||
+          ((feature as any)?.cancelPending ? (feature as any)?.updatedAt : null) ||
           null
         : null;
+
+      // Last day the feature runs: its own paid/access end, never later than the plan's end.
+      const toMsSafe = (v: any): number | null => {
+        if (!v) return null;
+        if (typeof v?.toMillis === "function") return v.toMillis();
+        if (typeof v?.seconds === "number") return v.seconds * 1000;
+        const ms = new Date(v).getTime();
+        return Number.isNaN(ms) ? null : ms;
+      };
+      let featureEndDate: any = null;
+      if (isFeaturePaidComplete) {
+        const featureEndRaw =
+          (listing as any)?.featureSpotlightAccessEnd ||
+          (feature as any)?.accessThrough ||
+          (listing as any)?.featureSpotlightPaidThrough ||
+          (feature as any)?.currentPeriodEnd ||
+          (feature as any)?.billingPeriodEnd ||
+          ((feature as any)?.source === "included_plan" ? planExpiryDate : null) ||
+          null;
+        const featureEndMs = toMsSafe(featureEndRaw);
+        const planEndMs = toMsSafe(planExpiryDate);
+        featureEndDate =
+          featureEndMs != null && planEndMs != null && planEndMs < featureEndMs ? planExpiryDate : featureEndRaw;
+      }
 
       const businessName =
         partner?.businessName ||
@@ -2728,6 +2869,7 @@ export default function AdminDashboard() {
             null
           : null,
         featureCancelDate: resolvedFeatureCancelDate,
+        featureEndDate,
       };
       return acc;
     }, {} as Record<string, any>);
@@ -3645,6 +3787,7 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
       "Current Feature Plan",
       "Feature Created Date",
       "Feature Cancel Date",
+      "Feature End Date",
     ];
 
     const rows = filteredListings.map((listing) => {
@@ -3680,6 +3823,7 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
         insight?.featurePlan || "-",
         formatAdminDate(insight?.featureDate),
         formatAdminDate(insight?.featureCancelDate),
+        formatAdminDate(insight?.featureEndDate),
       ];
     });
 
@@ -4839,208 +4983,6 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
               disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
             />
 
-            {/* Section 5: Event Specific Details */}
-            {partnerEditor.selectedGroup === "events" && (
-              <>
-                <div className="border-b pb-2 pt-4 mb-2">
-                  <h3 className="font-semibold text-slate-900 text-sm">Event Details</h3>
-                </div>
-                <Field 
-                  label="Event Name" 
-                  value={partnerEditor.eventName || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, eventName: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Event Link" 
-                  value={partnerEditor.eventLink || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, eventLink: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <div className="grid grid-cols-2 gap-4">
-                  <Field 
-                    label="Start Date" 
-                    value={partnerEditor.startDate || ""} 
-                    onChange={(v) => setPartnerEditor((prev) => ({ ...prev, startDate: v }))} 
-                    disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                  />
-                  <Field 
-                    label="End Date" 
-                    value={partnerEditor.endDate || ""} 
-                    onChange={(v) => setPartnerEditor((prev) => ({ ...prev, endDate: v }))} 
-                    disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                  />
-                </div>
-                <Field 
-                  label="Event Country" 
-                  value={partnerEditor.eventCountry || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, eventCountry: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="State / Region" 
-                  value={partnerEditor.stateRegion || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, stateRegion: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="City" 
-                  value={partnerEditor.city || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, city: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Location" 
-                  value={partnerEditor.location || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, location: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <div className="space-y-1">
-                  <p className={`text-sm font-medium ${!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin) ? "text-slate-500" : "text-slate-700"}`}>Event Profile</p>
-                  <Textarea
-                    value={partnerEditor.eventProfile || ""}
-                    onChange={(e) => setPartnerEditor((prev) => ({ ...prev, eventProfile: e.target.value }))}
-                    disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                    className={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin) ? "min-h-20 bg-slate-50 text-slate-500 border-slate-200 cursor-not-allowed" : "min-h-20"}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <p className={`text-sm font-medium ${!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin) ? "text-slate-500" : "text-slate-700"}`}>Agenda Highlights</p>
-                  <Textarea
-                    value={partnerEditor.agendaHighlights || ""}
-                    onChange={(e) => setPartnerEditor((prev) => ({ ...prev, agendaHighlights: e.target.value }))}
-                    disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                    className={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin) ? "min-h-20 bg-slate-50 text-slate-500 border-slate-200 cursor-not-allowed" : "min-h-20"}
-                  />
-                </div>
-                <AdminPdfViewer 
-                  label="Event Agenda PDF" 
-                  pdfUrl={partnerEditor.agendaPdfUrl} 
-                  partnerId={selectedPartner?.id || "admin"}
-                  uploadType="event"
-                  onPdfChange={async (newUrl) => {
-                    setPartnerEditor((prev) => ({ ...prev, agendaPdfUrl: newUrl }));
-                    if (selectedPartner?.id) {
-                      try {
-                        await updateDoc(doc(db, "partnersCollection", selectedPartner.id), { agendaPdfUrl: newUrl });
-                        setSaveNotice(newUrl ? "Event Agenda PDF updated!" : "Event Agenda PDF removed.");
-                        setTimeout(() => setSaveNotice(""), 4000);
-                      } catch (err) {
-                        console.error("Failed to update partner PDF:", err);
-                      }
-                    }
-                  }}
-                />
-              </>
-            )}
-
-            {/* Section 7: Job Specific Details */}
-            {partnerEditor.selectedGroup === "jobs" && (
-              <>
-                <div className="border-b pb-2 pt-4 mb-2">
-                  <h3 className="font-semibold text-slate-900 text-sm">Job Details</h3>
-                </div>
-                <Field 
-                  label="Job Title" 
-                  value={partnerEditor.jobTitle || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, jobTitle: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Industry" 
-                  value={partnerEditor.industry || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, industry: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Position Type" 
-                  value={partnerEditor.positionType || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, positionType: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Experience Level" 
-                  value={partnerEditor.experienceLevel || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, experienceLevel: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Position Link" 
-                  value={partnerEditor.positionLink || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, positionLink: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Job Country" 
-                  value={partnerEditor.jobCountry || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, jobCountry: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="State / Region" 
-                  value={partnerEditor.stateRegion || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, stateRegion: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="City" 
-                  value={partnerEditor.city || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, city: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Location" 
-                  value={partnerEditor.location || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, location: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <div className="space-y-1">
-                  <p className={`text-sm font-medium ${!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin) ? "text-slate-500" : "text-slate-700"}`}>Job Summary</p>
-                  <Textarea
-                    value={partnerEditor.jobSummary || ""}
-                    onChange={(e) => setPartnerEditor((prev) => ({ ...prev, jobSummary: e.target.value }))}
-                    disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                    className={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin) ? "min-h-20 bg-slate-50 text-slate-500 border-slate-200 cursor-not-allowed" : "min-h-20"}
-                  />
-                </div>
-                <Field 
-                  label="Education Required" 
-                  value={partnerEditor.education || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, education: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Work Model" 
-                  value={partnerEditor.workModel || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, workModel: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <Field 
-                  label="Application Deadline" 
-                  value={partnerEditor.applicationDeadline || ""} 
-                  onChange={(v) => setPartnerEditor((prev) => ({ ...prev, applicationDeadline: v }))} 
-                  disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-                />
-                <AdminPdfViewer 
-                  label="Job Description PDF" 
-                  pdfUrl={partnerEditor.jobDescriptionPdfUrl} 
-                  partnerId={selectedPartner?.id || "admin"}
-                  uploadType="job"
-                  onPdfChange={async (newUrl) => {
-                    setPartnerEditor((prev) => ({ ...prev, jobDescriptionPdfUrl: newUrl }));
-                    if (selectedPartner?.id) {
-                      try {
-                        await updateDoc(doc(db, "partnersCollection", selectedPartner.id), { jobDescriptionPdfUrl: newUrl });
-                        setSaveNotice(newUrl ? "Job Description PDF updated!" : "Job Description PDF removed.");
-                        setTimeout(() => setSaveNotice(""), 4000);
-                      } catch (err) {
-                        console.error("Failed to update partner PDF:", err);
-                      }
-                    }
-                  }}
-                />
-              </>
-            )}
 
             <Button 
               onClick={savePartnerEdits} 
@@ -5193,9 +5135,32 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
                         <div className="text-sm text-slate-600 space-y-1">
                           <p><strong>Start Date:</strong> {new Date(trial.startDate).toLocaleDateString()}</p>
                           <p><strong>Expiration:</strong> {new Date(trial.billingPeriodEnd).toLocaleDateString()}</p>
+                          {(() => {
+                            // Which feature the admin granted with this plan, and until when.
+                            const grantedFeature =
+                              lInsight?.feature ||
+                              featuredPlans.find((f) => String(f.listingId) === String(selectedListing.id) && f.active !== false) ||
+                              null;
+                            const featureLabel =
+                              lInsight?.featurePlan && lInsight.featurePlan !== "-"
+                                ? lInsight.featurePlan
+                                : grantedFeature
+                                  ? String(grantedFeature.featureName || grantedFeature.featureId || "").replace(/_/g, " ")
+                                  : "";
+                            if (!featureLabel) return <p><strong>Feature:</strong> None</p>;
+                            const at = (grantedFeature as any)?.accessThrough;
+                            const atMs = at ? (typeof at.toMillis === "function" ? at.toMillis() : at.seconds ? at.seconds * 1000 : new Date(at).getTime()) : NaN;
+                            const through = new Date(Number.isFinite(atMs) ? atMs : trial.billingPeriodEnd);
+                            return (
+                              <>
+                                <p className="capitalize"><strong className="normal-case">Feature:</strong> {featureLabel}</p>
+                                <p><strong>Feature active until:</strong> {through.toLocaleDateString()}</p>
+                              </>
+                            );
+                          })()}
                         </div>
                         <div className="space-y-1.5 pt-1">
-                          <p className="text-xs font-medium text-slate-500">Extend Plan Period:</p>
+                          <p className="text-xs font-medium text-slate-500">Extend Plan Period (the feature is extended to the same date):</p>
                           <div className="flex gap-2">
                             <Button
                               variant="outline"
@@ -5332,38 +5297,6 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
                       </div>
                     );
                   })()}
-
-                  {/* Section 2: Core Info */}
-                  <div className="border-b pb-2 pt-2 mb-2">
-                    <h3 className="font-semibold text-slate-900 text-sm">Core Information</h3>
-                  </div>
-                  <Field 
-                    label={isJob ? "Company / Employer Name" : isEvent ? "Organizer / Business Name" : "Business Name"} 
-                    value={listingEditor.businessName || ""} 
-                    onChange={() => {}} 
-                    disabled={true} 
-                  />
-                  <Field label="Company Website" value={listingEditor.companyWebsite || listingEditor.companyWebsiteLink || ""} onChange={() => {}} disabled={true} />
-                  <Field label="LinkedIn Profile" value={listingEditor.linkedinProfile || listingEditor.linkedInProfileLink || listingEditor.linkedInJob || ""} onChange={() => {}} disabled={true} />
-                  
-                  {isBusinessOrConsulting && (
-                    <>
-                      <Field label="Business Country" value={listingEditor.businessCountry || ""} onChange={() => {}} disabled={true} />
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium text-slate-500">Business Address</p>
-                        <Textarea value={listingEditor.businessAddress || ""} disabled={true} className="min-h-16 bg-slate-50 text-slate-500 border-slate-200 cursor-not-allowed" />
-                      </div>
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium text-slate-500">Company Profile</p>
-                        <Textarea
-                          value={listingEditor.companyProfileText || ""}
-                          disabled={true}
-                          className="min-h-24 bg-slate-50 text-slate-500 border-slate-200 cursor-not-allowed"
-                        />
-                        <p className="text-xs text-right text-slate-400">{(listingEditor.companyProfileText || "").length}/{COMPANY_PROFILE_MAX_LENGTH}</p>
-                      </div>
-                    </>
-                  )}
 
                   {/* Section 3: Categories & Geography */}
                   <div className="border-b pb-2 pt-2 mb-2">
@@ -5931,6 +5864,18 @@ function OverviewTab({
       if (isFeatureAdminCreated) {
         continue;
       }
+      // Premium / Premium Plus event and job plans include their feature: there is no separate
+      // feature charge, so the feature must not show as its own renewal.
+      {
+        const col = String(linkedListing?.__col || (feat as any).collectionName || "");
+        const isEventOrJob = /events|jobs/i.test(col) || /event|job/i.test(String(linkedListing?.selectedGroup || ""));
+        const listingPlanId = String(
+          partnerPlans.find((pl) => String(pl.listingId) === String(feat.listingId) && pl.active !== false)?.planId ||
+          linkedListing?.selectedPlan || "",
+        ).toLowerCase();
+        if (isEventOrJob && listingPlanId.includes("premium")) continue;
+        if ((feat as any).includedWithPlan || (feat as any).source === "plan_included") continue;
+      }
       const effFeat = getEffectiveFeatureStatus(feat, linkedListing);
       if (
         effFeat !== "Active" ||
@@ -6022,13 +5967,22 @@ function OverviewTab({
 
     const completedListingIds = new Set<string>();
     const completedSessionIds = new Set<string>();
+    const paidTimesByListing = new Map<string, number[]>();
     for (const t of transactions) {
       const s = String(t.status || "").toLowerCase();
       if (["succeeded", "completed", "complete", "paid"].includes(s)) {
-        if (t.listingId) completedListingIds.add(String(t.listingId));
+        if (t.listingId) {
+          completedListingIds.add(String(t.listingId));
+          const arr = paidTimesByListing.get(String(t.listingId)) || [];
+          arr.push(toDateSafe(t.createdAt)?.getTime() || 0);
+          paidTimesByListing.set(String(t.listingId), arr);
+        }
         if (t.sessionId) completedSessionIds.add(String(t.sessionId));
       }
     }
+    // Paid at (or after) the time of a pending/abandoned checkout = that checkout is no longer pending.
+    const paidSince = (lid: string, since: Date | null) =>
+      !!lid && (paidTimesByListing.get(lid) || []).some((t) => !since || t >= since.getTime() - 10 * 60 * 1000);
 
     // 1. TransactionsCollection entries with failed / incomplete / pending statuses
     for (const t of transactions) {
@@ -6043,6 +5997,8 @@ function OverviewTab({
 
       const isPendingCheckout = ["pending", "pending_payment", "pending payment", "open"].includes(s);
       const isFailedOrIncomplete = ["incomplete", "incomplete_payment", "incomplete payment", "failed", "payment_failed", "payment failed", "past_due", "unpaid", "expired", "declined", "requires_action"].includes(s);
+      // An expired/abandoned checkout (no invoice) for a listing that has since been paid is not an open issue.
+      if ((isPendingCheckout || (isFailedOrIncomplete && !t.invoiceId && t.sessionId)) && paidSince(String(t.listingId || ""), dateObj)) continue;
       if (isPendingCheckout) {
         const key = String(t.sessionId || t.listingId || t.id);
         if (seenIncompleteKeys.has(key)) continue;
@@ -6113,6 +6069,7 @@ function OverviewTab({
         String(log.details || "").toLowerCase().includes("incomplete");
 
       if (isFailedAudit || isIncompleteAudit) {
+        if (!invId && isIncompleteAudit && paidSince(lid, dateObj)) continue;
         const key = String(invId || sid || (lid ? `${lid}:${action}` : "") || log.id);
         if (seenFailedKeys.has(key)) continue;
         seenFailedKeys.add(key);
@@ -6147,6 +6104,8 @@ function OverviewTab({
             String(meta.paymentStatus || "").toLowerCase().includes("pending")))
       ) {
         if (sid && completedSessionIds.has(sid)) continue;
+        if (paidSince(lid, dateObj)) continue;
+        if (linkedListing && listingStatus === "Active") continue;
         const key = String(sid || (lid && dateObj ? `${lid}:${dateObj.getTime()}` : "") || log.id);
         if (seenIncompleteKeys.has(key)) continue;
         seenIncompleteKeys.add(key);
@@ -6372,6 +6331,33 @@ function OverviewTab({
                 }`}
               >
                 Overdue ({renewalsOverdue.length})
+              </button>
+              <button
+                type="button"
+                disabled={filteredRenewals.length === 0}
+                onClick={() =>
+                  downloadRecordsExcel(
+                    filteredRenewals.map((r) => ({
+                      "Renewal Date": r.renewalDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+                      Status: r.overdue ? "Overdue" : "Upcoming",
+                      "Business Name": r.businessName,
+                      "Listing Name": r.listingName,
+                      "Contact Name": r.contactName,
+                      "Contact Email": r.contactEmail,
+                      Kind: r.kind,
+                      Group: r.groupLabel,
+                      "Plan / Feature": r.itemLabel,
+                      Cycle: r.cycle,
+                      Amount: r.amountNumeric > 0 ? Number(r.amountNumeric.toFixed(2)) : "",
+                    })),
+                    `pharmasocii-renewals-${renewalWindow}`,
+                    "Renewals",
+                  )
+                }
+                className="ml-1 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                title="Download the rows shown as an Excel file"
+              >
+                <Download className="w-3.5 h-3.5" /> Export
               </button>
             </div>
           </div>
@@ -7448,6 +7434,7 @@ function ListingsList({
                 <TableHead>Current Feature Plan</TableHead>
                 <TableHead>Feature Created Date</TableHead>
                 <TableHead>Feature Cancel Date</TableHead>
+                <TableHead>Feature End Date</TableHead>
                 <TableHead className="text-right pr-6 sticky right-0 z-30 bg-slate-50 shadow-[-4px_0_10px_rgba(0,0,0,0.05)]">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -7503,6 +7490,7 @@ function ListingsList({
                   <TableCell className="text-slate-500 text-sm capitalize">{insight?.featurePlan || "-"}</TableCell>
                   <TableCell className="text-slate-500 text-sm">{formatAdminDate(insight?.featureDate)}</TableCell>
                   <TableCell className="text-slate-500 text-sm">{formatAdminDate(insight?.featureCancelDate)}</TableCell>
+                  <TableCell className="text-slate-500 text-sm">{formatAdminDate(insight?.featureEndDate)}</TableCell>
                   <TableCell className="text-right pr-6 sticky right-0 bg-white shadow-[-4px_0_10px_rgba(0,0,0,0.05)]">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -7792,8 +7780,14 @@ function TransactionList({
       const partner = resolvePartnerForTxn(formatted);
       const partnerPrimary = getPartnerPrimaryName(partner);
       const primaryContact = partnerPrimary || formatted.primaryContact || null;
+      // Admin-created listings are not paid through Stripe: payment status is N/A, not Completed.
+      const txnListing = formatted.listingId ? listingById.get(String(formatted.listingId)) : undefined;
+      const isAdminNoCharge =
+        !(formatted.amountNumeric > 0) &&
+        Boolean((partner as any)?.createdByAdmin || (txnListing as any)?.createdByAdmin || (t as any).source === "admin_granted");
       return {
         ...formatted,
+        ...(isAdminNoCharge ? { statusLabel: "N/A" } : {}),
         primaryContact,
         targetTitle: resolveTitleForRow(formatted),
       };
@@ -7805,9 +7799,27 @@ function TransactionList({
     const nonCompletedListingIds = new Set<string>();
     const nonCompletedSubIds = new Set<string>();
 
+    // When each listing was actually paid: a "checkout started" entry from before a later
+    // successful payment is not pending anymore (the partner just retried or finished checkout).
+    const paidTimesByListing = new Map<string, number[]>();
+    for (const r of rawTxns) {
+      if (r.statusLabel !== "Completed" || !r.listingId) continue;
+      const ms = r.createdAtIso ? new Date(r.createdAtIso).getTime() : 0;
+      const arr = paidTimesByListing.get(String(r.listingId)) || [];
+      arr.push(ms);
+      paidTimesByListing.set(String(r.listingId), arr);
+    }
+    const paidSince = (lid: string, sinceMs: number) =>
+      !!lid && (paidTimesByListing.get(lid) || []).some((t) => !sinceMs || t >= sinceMs - 10 * 60 * 1000);
+
+    // Listings that already have a failed-payment row, so a failed renewal is shown once.
+    const failedListingIds = new Set<string>();
     for (const r of rawTxns) {
       if (r.sessionId) knownSessionIds.add(String(r.sessionId));
       if (r.invoiceId) knownInvoiceIds.add(String(r.invoiceId));
+      // $0 admin-created rows ("N/A") are neither paid nor unpaid.
+      if (r.statusLabel === "N/A") continue;
+      if (r.statusLabel === "Failed Payment" && r.listingId) failedListingIds.add(String(r.listingId));
       const isPaid = r.statusLabel === "Completed";
       if (r.listingId) {
         if (isPaid) paidListingIds.add(String(r.listingId));
@@ -7873,6 +7885,9 @@ function TransactionList({
             : new Date(log.timestamp).getTime()
         : 0;
 
+      // Checkout started / abandoned, then paid: not pending anymore.
+      if ((isPendingLog || (isIncompleteLog && !invId)) && paidSince(lid, logTsMs)) continue;
+
       if (isFailedLog || isIncompleteLog) {
         const failKey = invId || sid || (lid ? `${lid}:${action}` : "") || `log-${log.id}`;
         if (seenFailedKeys.has(failKey)) continue;
@@ -7886,6 +7901,7 @@ function TransactionList({
       if (sid) knownSessionIds.add(sid);
       if (invId) knownInvoiceIds.add(invId);
       if (lid) nonCompletedListingIds.add(lid);
+      if (lid && isFailedLog) failedListingIds.add(lid);
       if (subId) nonCompletedSubIds.add(subId);
 
       const partner = (log.partnerId ? partnerMap.byId.get(String(log.partnerId)) : undefined) ||
@@ -7954,9 +7970,13 @@ function TransactionList({
       if (!l?.id) continue;
       const effStatus = getEffectiveListingStatus(l, listingInsights[l.id]);
       if (effStatus !== "Pending Payment" && effStatus !== "Incomplete Payment" && effStatus !== "Failed Payment") continue;
-      if (nonCompletedListingIds.has(String(l.id))) continue;
+      if (effStatus === "Failed Payment") {
+        // A failed renewal still needs its own row even if the listing had an earlier unpaid checkout.
+        if (failedListingIds.has(String(l.id))) continue;
+      } else if (nonCompletedListingIds.has(String(l.id))) continue;
 
       nonCompletedListingIds.add(String(l.id));
+      if (effStatus === "Failed Payment") failedListingIds.add(String(l.id));
       const pid =
         l.partnerId ||
         (typeof l.__path === "string" && l.__path.startsWith("partnersCollection/") ? l.__path.split("/")[1] : "");
@@ -7992,14 +8012,23 @@ function TransactionList({
 
     // 3. Include partnerPlans / featuredPlans currently in Incomplete Payment or Pending Payment status
     for (const pl of partnerPlans) {
-      const s = getEffectiveListingStatus(
-        { status: pl.status, active: pl.active !== false },
-        { plan: pl, expiryDate: pl.billingPeriodEnd },
-      );
+      const endedForNonpayment = Boolean((pl as any).endedForNonpayment);
+      const s = endedForNonpayment
+        ? "Failed Payment"
+        : getEffectiveListingStatus(
+            { status: pl.status, active: pl.active !== false },
+            { plan: pl, expiryDate: pl.billingPeriodEnd },
+          );
       if (s !== "Incomplete Payment" && s !== "Pending Payment" && s !== "Failed Payment") continue;
-      if (pl.listingId && nonCompletedListingIds.has(String(pl.listingId))) continue;
-      if (pl.stripeSubscriptionId && nonCompletedSubIds.has(String(pl.stripeSubscriptionId))) continue;
+      if (s === "Pending Payment" && pl.listingId && paidSince(String(pl.listingId), 0)) continue;
+      if (s === "Failed Payment") {
+        if (pl.listingId && failedListingIds.has(String(pl.listingId))) continue;
+      } else {
+        if (pl.listingId && nonCompletedListingIds.has(String(pl.listingId))) continue;
+        if (pl.stripeSubscriptionId && nonCompletedSubIds.has(String(pl.stripeSubscriptionId))) continue;
+      }
       if (pl.listingId) nonCompletedListingIds.add(String(pl.listingId));
+      if (s === "Failed Payment" && pl.listingId) failedListingIds.add(String(pl.listingId));
       if (pl.stripeSubscriptionId) nonCompletedSubIds.add(String(pl.stripeSubscriptionId));
 
       const partner = pl.partnerId ? partnerMap.byId.get(pl.partnerId) : undefined;
@@ -8008,7 +8037,9 @@ function TransactionList({
       const syntheticDoc: Record<string, unknown> & { id: string } = {
         id: `plan-${pl.id}`,
         partnerId: pl.partnerId || "",
-        createdAt: pl.startDate || pl.createdAt || null,
+        createdAt: endedForNonpayment
+          ? (pl as any).failedRenewalPeriodStart || (pl as any).expiredAt || pl.billingPeriodEnd || pl.createdAt || null
+          : pl.startDate || pl.createdAt || null,
         type: "listing",
         planId: pl.planId || null,
         planName: pl.planName || null,
@@ -8016,10 +8047,17 @@ function TransactionList({
         listingId: pl.listingId || null,
         collectionName: pl.collectionName || null,
         stripeSubscriptionId: pl.stripeSubscriptionId || null,
-        amount: typeof pl.price === "number" ? pl.price : 0,
+        amount:
+          typeof pl.price === "number" && pl.price > 0
+            ? pl.price
+            : resolvePlanRenewalAmount(
+                { planId: pl.planId, group: pl.group } as any,
+                pl.listingId ? listingById.get(String(pl.listingId)) : undefined,
+                transactions,
+              ) || 0,
         currency: "usd",
         status: isFailed ? "failed" : isIncomplete ? "incomplete_payment" : "pending_payment",
-        eventType: "initial",
+        eventType: endedForNonpayment ? "renewal" : "initial",
         businessName: partner?.businessName || "",
         customerEmail: partner?.primaryEmail || "",
         primaryContact: getPartnerPrimaryName(partner) || "",
@@ -8034,6 +8072,15 @@ function TransactionList({
     for (const fp of featuredPlans) {
       const s = getEffectiveFeatureStatus(fp);
       if (s !== "Incomplete Payment" && s !== "Pending Payment" && s !== "Failed Payment") continue;
+      // Premium / Premium Plus job and event plans include their feature (no separate charge),
+      // so there is no feature payment that could be pending.
+      {
+        const fpCol = String((fp as any).collectionName || "");
+        const fpListingPlan = String(
+          partnerPlans.find((pl) => String(pl.listingId) === String(fp.listingId))?.planId || "",
+        ).toLowerCase();
+        if (/events|jobs/i.test(fpCol) && fpListingPlan.includes("premium")) continue;
+      }
       const subId = (fp as any).stripeSubscriptionId;
       if (subId && nonCompletedSubIds.has(String(subId))) continue;
       if (subId) nonCompletedSubIds.add(String(subId));
@@ -9414,7 +9461,16 @@ function buildNormalizedListingAuditRows({
 
     // Payment Status column (matching Slide 2: Complete | Pending | Payment Failed | N/A)
     let paymentStatusLabel: "Complete" | "Pending" | "Payment Failed" | "N/A" = "Complete";
+    // Listings the admin created (or granted) never go through Stripe, so there is no payment to report.
+    const isAdminCreatedRow = Boolean(
+      (matchedListing as any)?.createdByAdmin ||
+      (partner as any)?.createdByAdmin ||
+      primaryListingPlan?.source === "admin_granted" ||
+      (byLabel === "Admin" && !matchedTxn),
+    );
     if (eventKind === "plan_cancelled" || eventKind === "feature_cancelled" || eventKind === "plan_extended") {
+      paymentStatusLabel = "N/A";
+    } else if (isAdminCreatedRow && eventKind !== "payment_failed" && !(matchedTxn && Number(matchedTxn.amount) > 0)) {
       paymentStatusLabel = "N/A";
     } else if (eventKind === "payment_pending") {
       paymentStatusLabel = "Pending";

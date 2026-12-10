@@ -250,3 +250,73 @@ export function matchCategoryOrSub(itemKey: string, filterKey: string): boolean 
     return normItem === normFilter;
 }
 
+
+/**
+ * Older listings saved bare labels ("Clinical Development") instead of full paths
+ * ("Artifical Intelligence > Clinical Development"). Pickers matched those bare labels
+ * by name, so the same subcategory showed up ticked under every category that has it.
+ * This rewrites bare values into full paths so pickers can match on the exact path only.
+ * When a label exists under several categories, the one the listing already uses wins.
+ */
+export function upgradeLegacySelections(
+    categoryDict: CategoryDict | null,
+    selectedCategories: string[],
+    selectedSubcategories: string[],
+    selectedSubSubcategories: string[],
+) {
+    const hasBare =
+        selectedSubcategories.some((s) => !s.includes(" > ")) ||
+        selectedSubSubcategories.some((s) => !s.includes(" > "));
+    if (!categoryDict || !hasBare) {
+        return { selectedCategories, selectedSubcategories, selectedSubSubcategories, changed: false };
+    }
+
+    const usedAreas = new Set<string>();
+    [...selectedCategories, ...selectedSubcategories, ...selectedSubSubcategories].forEach((v) => {
+        const area = v.includes(" > ") ? v.split(" > ")[0].trim() : v.trim();
+        if (area) usedAreas.add(normalize(area));
+    });
+    const prefer = <T extends { area: string }>(hits: T[]): T | undefined =>
+        hits.find((h) => usedAreas.has(normalize(h.area))) || hits[0];
+
+    const subHits = (label: string) => {
+        const hits: { area: string; sub: string }[] = [];
+        Object.entries(categoryDict).forEach(([area, entries]) =>
+            (entries || []).forEach((entry) => {
+                const sub = getSubLabel(entry);
+                if (normalize(sub) === normalize(label)) hits.push({ area, sub });
+            }),
+        );
+        return hits;
+    };
+    const subSubHits = (label: string) => {
+        const hits: { area: string; sub: string; subSub: string }[] = [];
+        Object.entries(categoryDict).forEach(([area, entries]) =>
+            (entries || []).forEach((entry) => {
+                if (typeof entry === "string") return;
+                (entry.subSubcategories || []).forEach((ss) => {
+                    if (normalize(ss) === normalize(label)) hits.push({ area, sub: entry.label, subSub: ss });
+                });
+            }),
+        );
+        return hits;
+    };
+
+    const subs = selectedSubcategories.map((s) => {
+        if (s.includes(" > ")) return s;
+        const hit = prefer(subHits(s));
+        return hit ? `${hit.area} > ${hit.sub}` : s;
+    });
+    const subSubs = selectedSubSubcategories.map((s) => {
+        if (s.includes(" > ")) return s;
+        const hit = prefer(subSubHits(s));
+        return hit ? `${hit.area} > ${hit.sub} > ${hit.subSub}` : s;
+    });
+
+    return {
+        selectedCategories,
+        selectedSubcategories: uniqueByNormalized(subs),
+        selectedSubSubcategories: uniqueByNormalized(subSubs),
+        changed: true,
+    };
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 interface AutoCarouselProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -15,6 +15,21 @@ export function AutoCarousel({ speed = 50, direction = "left", innerClassName, c
     const [isDragging, setIsDragging] = useState(false);
     const [startX, setStartX] = useState(0);
     const [scrollLeftPos, setScrollLeftPos] = useState(0);
+    // When the cards fit on screen (e.g. only 1-2 featured items), show them once, centered, without scrolling.
+    const measureRef = useRef<HTMLDivElement>(null);
+    const [fitsWithoutScroll, setFitsWithoutScroll] = useState(false);
+
+    useLayoutEffect(() => {
+        const measure = () => {
+            const container = scrollRef.current;
+            const copy = measureRef.current;
+            if (!container || !copy) return;
+            setFitsWithoutScroll(copy.scrollWidth <= container.clientWidth);
+        };
+        measure();
+        window.addEventListener("resize", measure);
+        return () => window.removeEventListener("resize", measure);
+    }, [children]);
 
     // Initial position fix for right direction
     useEffect(() => {
@@ -30,7 +45,7 @@ export function AutoCarousel({ speed = 50, direction = "left", innerClassName, c
         let lastTime = performance.now();
 
         const animate = (time: number) => {
-            if (!isHovered && !isDragging && scrollRef.current) {
+            if (!fitsWithoutScroll && !isHovered && !isDragging && scrollRef.current) {
                 const deltaTime = time - lastTime;
                 // Cap to avoid huge jumps on inactive tabs
                 const safeDelta = Math.min(deltaTime, 50);
@@ -51,7 +66,7 @@ export function AutoCarousel({ speed = 50, direction = "left", innerClassName, c
 
         animationId = requestAnimationFrame(animate);
         return () => cancelAnimationFrame(animationId);
-    }, [isHovered, isDragging, speed, direction]);
+    }, [isHovered, isDragging, speed, direction, fitsWithoutScroll]);
 
     const checkWrap = (element: HTMLDivElement) => {
         if (!element) return;
@@ -76,6 +91,7 @@ export function AutoCarousel({ speed = 50, direction = "left", innerClassName, c
     };
 
     const handleMouseDown = (e: React.MouseEvent) => {
+        if (fitsWithoutScroll) return;
         setIsDragging(true);
         setStartX(e.pageX - (scrollRef.current?.offsetLeft || 0));
         setScrollLeftPos(scrollRef.current?.scrollLeft || 0);
@@ -106,7 +122,11 @@ export function AutoCarousel({ speed = 50, direction = "left", innerClassName, c
     return (
         <div 
             ref={scrollRef}
-            className={cn("flex overflow-x-auto w-full overscroll-x-none cursor-grab active:cursor-grabbing hide-scrollbar pb-4 -mb-4", className)}
+            className={cn(
+                "flex overflow-x-auto w-full overscroll-x-none hide-scrollbar pb-4 -mb-4",
+                fitsWithoutScroll ? "justify-center" : "cursor-grab active:cursor-grabbing",
+                className,
+            )}
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={handleMouseLeave}
             onScroll={handleScroll}
@@ -125,8 +145,8 @@ export function AutoCarousel({ speed = 50, direction = "left", innerClassName, c
                     display: none;
                 }
             `}</style>
-            {[...Array(4)].map((_, i) => (
-                <div key={i} className={cn("flex shrink-0", innerClassName)}>
+            {[...Array(fitsWithoutScroll ? 1 : 4)].map((_, i) => (
+                <div key={i} ref={i === 0 ? measureRef : undefined} className={cn("flex shrink-0", innerClassName)}>
                     {children}
                 </div>
             ))}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { authedFetch } from "@/lib/authedFetch";
-import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX, EVENT_PROFILE_MAX } from "@/lib/textLimits";
 import { Globe, Building, Linkedin, Receipt, UploadCloud, ArrowRight, ChevronRight, ChevronDown, Check, X, Info , FileText} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -159,6 +159,11 @@ export default function CompleteProfile() {
                         altFirstName: data.secondaryFirstName || altFName || "",
                         altLastName: data.secondaryLastName || altLNames.join(" ") || "",
                         altEmail: data.secondaryEmail || "", billingEmail: data.billingEmailAddress || "",
+                        linkedin: data.linkedInProfileLink || data.linkedinProfile || data.linkedin || prev.linkedin || "",
+                        businessId: data.VAT_ABN_EIN_businessId || prev.businessId || "",
+                        companyProfile: data.companyProfileText || data.profileHtml || prev.companyProfile || "",
+                        businessAddress: data.businessAddress || prev.businessAddress || "",
+                        businessCountry: data.businessCountry || prev.businessCountry || "",
                     }));
                     if (data.companyLogoUrl) {
                         setCompanyLogoPreview(data.companyLogoUrl);
@@ -284,7 +289,7 @@ export default function CompleteProfile() {
             toggleExpandSubcategory(compositeKey);
             return;
         }
-        const isChecked = selectedSubcategories.includes(compositeKey) || selectedSubcategories.includes(sub);
+        const isChecked = selectedSubcategories.includes(compositeKey);
         if (isChecked) {
             setSelectedSubcategories(prev => prev.filter(s => s !== compositeKey && s !== sub));
         } else {
@@ -295,7 +300,7 @@ export default function CompleteProfile() {
 
     const toggleSubSubcategorySelection = (cat: string, sub: string, subSub: string) => {
         const compositeKey = `${cat} > ${sub} > ${subSub}`;
-        const isChecked = selectedSubSubcategories.includes(compositeKey) || selectedSubSubcategories.includes(subSub);
+        const isChecked = selectedSubSubcategories.includes(compositeKey);
         if (isChecked) {
             setSelectedSubSubcategories(prev => prev.filter(s => s !== compositeKey && s !== subSub));
         } else {
@@ -854,11 +859,11 @@ export default function CompleteProfile() {
                 const subLabel = getSubLabel(entry);
                 const isNested = isBusinessGroup && hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
-                if (selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel)) return true;
+                if (selectedSubcategories.includes(compositeSubKey)) return true;
                 if (isNested && entry.subSubcategories) {
                     return entry.subSubcategories.some((ss) => {
                         const compositeSsKey = `${cat} > ${subLabel} > ${ss}`;
-                        return selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ss);
+                        return selectedSubSubcategories.includes(compositeSsKey);
                     });
                 }
                 return false;
@@ -893,7 +898,7 @@ export default function CompleteProfile() {
                                 const subLabel = getSubLabel(entry);
                                 const isNested = isBusinessGroup && hasSubSub(entry);
                                 const compositeSubKey = `${cat} > ${subLabel}`;
-                                const isSubChecked = selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel);
+                                const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);
 
                                 return (
@@ -907,7 +912,7 @@ export default function CompleteProfile() {
 
                                             <Checkbox
                                                 id={`sub-${cat}-${subLabel}`}
-                                                checked={isNested ? isSubExpanded : isSubChecked}
+                                                checked={isNested ? (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
                                                 onCheckedChange={() => toggleSubcategorySelection(cat, subLabel, isNested || false)}
                                                 disabled={!isNested && !isSubChecked && isCategoryLimitReached}
                                                 className={`${isSubChecked ? "data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600" : ""}`}
@@ -921,7 +926,7 @@ export default function CompleteProfile() {
                                             <div className="ml-6 pl-3 border-l border-primary/20 space-y-0.5 mb-1">
                                                 {[...(entry.subSubcategories || [])].sort((a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })).map(ssLabel => {
                                                     const compositeSsKey = `${cat} > ${subLabel} > ${ssLabel}`;
-                                                    const isSsChecked = selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ssLabel);
+                                                    const isSsChecked = selectedSubSubcategories.includes(compositeSsKey);
                                                     return (
                                                         <div key={ssLabel} className="flex items-center gap-2 py-0.5">
                                                             <Checkbox
@@ -1521,8 +1526,8 @@ export default function CompleteProfile() {
                                             </div>
                                             <div className="space-y-2 md:col-span-2">
                                                 <Label>Event Profile <span className="text-blue-500">*</span></Label>
-                                                <Textarea value={eventData.eventProfile} onChange={e => setEventData(prev => ({ ...prev, eventProfile: clampAtWord(e.target.value) }))} required className="min-h-[160px] bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Describe the event and audience…" />
-                                                <p className={`text-xs text-right mt-1 ${limitCounterClass(eventData.eventProfile.length)}`}>{eventData.eventProfile.length}/{LISTING_DESCRIPTION_MAX}{eventData.eventProfile.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
+                                                <Textarea value={eventData.eventProfile} onChange={e => setEventData(prev => ({ ...prev, eventProfile: clampAtWord(e.target.value, EVENT_PROFILE_MAX) }))} required className="min-h-[160px] bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Describe the event and audience…" />
+                                                <p className={`text-xs text-right mt-1 ${limitCounterClass(eventData.eventProfile.length, EVENT_PROFILE_MAX)}`}>{eventData.eventProfile.length}/{EVENT_PROFILE_MAX}{eventData.eventProfile.length >= EVENT_PROFILE_MAX ? " (limit reached)" : ""}</p>
                                             </div>
                                         </div>
                                     )}

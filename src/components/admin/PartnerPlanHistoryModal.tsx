@@ -116,7 +116,7 @@ export function formatFeatureName(featureId?: string | null, featureName?: strin
     "home page": "Home Page Spotlight",
     category: "Category Spotlight",
     module: "Module Spotlight",
-    both: "Both (Module & Home Page)",
+    both: "Both (Landing & Home Page)",
   };
 
   if (map[id]) return map[id];

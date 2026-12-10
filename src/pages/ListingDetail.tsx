@@ -396,8 +396,24 @@ export default function ListingDetail() {
 
         // Resolved selected areas for this listing
         const resolvedSelectedAreas = new Set<string>();
+        // Older listings saved subcategories in the category field ("Oncology", "Comparability").
+        // Those aren't real top-level categories, so file them under their parent instead of
+        // showing each one as its own category.
+        const bareAreaTokens: string[] = [];
+        const isActiveArea = (name: string) => {
+            const n = normalize(name);
+            for (const active of activeAreas) if (normalize(active) === n) return true;
+            return false;
+        };
         (selectedAreas as string[]).forEach((area) => {
+            if (typeof area !== "string" || !area.trim()) return;
             const resolved = resolveAreaName(area);
+            const isRealArea =
+                !!resolved && (isActiveArea(resolved) || !!LEGACY_AREA_ALIASES[normalize(area)] || activeAreas.size === 0);
+            if (!isRealArea && (findSubHit(area) || findSubSubHit(area))) {
+                bareAreaTokens.push(area);
+                return;
+            }
             if (resolved) {
                 resolvedSelectedAreas.add(resolved);
                 getOrCreateArea(resolved);
@@ -412,6 +428,7 @@ export default function ListingDetail() {
         const allTokens = [
             ...allSelectedSubSubs.map((t: string) => ({ raw: t })),
             ...allSelectedSubs.map((t: string) => ({ raw: t })),
+            ...bareAreaTokens.map((t: string) => ({ raw: t })),
         ];
 
         // ══════════════════════════════════════════════════════════════════════

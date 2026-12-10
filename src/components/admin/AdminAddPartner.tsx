@@ -43,7 +43,7 @@ import { toPhoneInputValue } from "@/lib/phone";
 import 'react-phone-number-input/style.css';
 import { isValidBusinessAddress } from "@/lib/addressValidation";
 import { buildDisplayCategoryFields, sanitizeLowestLevelSelections } from "@/lib/categorySelection";
-import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX, EVENT_PROFILE_MAX as EVENT_PROFILE_LIMIT } from "@/lib/textLimits";
 import { uploadJobDescriptionPdf, uploadEventAgendaPdf, validateJobDescriptionPdf } from "@/lib/jobDescriptionUpload";
 import { usePlansConfig } from "@/hooks/usePlansConfig";
 import { useFeaturedPlansConfig } from "@/hooks/useFeaturedPlansConfig";
@@ -103,7 +103,7 @@ const CERTIFICATIONS = ["GMP", "CE", "ISO 13485", "ISO 9001", "Others"];
 const OTHER_CERT_OPTION = "Others";
 const COMPANY_PROFILE_MAX_LENGTH = 1000;
 const AGENDA_HIGHLIGHTS_MAX = 500;
-const EVENT_PROFILE_MAX = LISTING_DESCRIPTION_MAX;
+const EVENT_PROFILE_MAX = EVENT_PROFILE_LIMIT;
 const JOB_SUMMARY_MAX = LISTING_DESCRIPTION_MAX;
 
 const INDUSTRY_OPTIONS = [
@@ -627,7 +627,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
       toggleExpandSubcategory(compositeKey);
       return;
     }
-    const isChecked = selectedSubcategories.includes(compositeKey) || selectedSubcategories.includes(sub);
+    const isChecked = selectedSubcategories.includes(compositeKey);
     if (isChecked) {
       setSelectedSubcategories(prev => prev.filter(s => s !== compositeKey && s !== sub));
     } else {
@@ -638,7 +638,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
 
   const toggleSubSubcategorySelection = (cat: string, sub: string, subSub: string) => {
     const compositeKey = `${cat} > ${sub} > ${subSub}`;
-    const isChecked = selectedSubSubcategories.includes(compositeKey) || selectedSubSubcategories.includes(subSub);
+    const isChecked = selectedSubSubcategories.includes(compositeKey);
     if (isChecked) {
       setSelectedSubSubcategories(prev => prev.filter(ss => ss !== compositeKey && ss !== subSub));
     } else {
@@ -680,11 +680,11 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
         const subLabel = getSubLabel(entry);
         const isNested = isBusinessGroup && hasSubSub(entry);
         const compositeSubKey = `${cat} > ${subLabel}`;
-        if (selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel)) return true;
+        if (selectedSubcategories.includes(compositeSubKey)) return true;
         if (isNested && entry.subSubcategories) {
           return entry.subSubcategories.some((ss) => {
             const compositeSsKey = `${cat} > ${subLabel} > ${ss}`;
-            return selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ss);
+            return selectedSubSubcategories.includes(compositeSsKey);
           });
         }
         return false;
@@ -719,7 +719,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
                 const subLabel = getSubLabel(entry);
                 const isNested = isBusinessGroup && hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
-                const isSubChecked = selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel);
+                const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);
 
                 return (
@@ -733,7 +733,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
 
                       <Checkbox
                         id={`sub-${cat}-${subLabel}`}
-                        checked={isNested ? isSubExpanded : isSubChecked}
+                        checked={isNested ? (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
                         onCheckedChange={() => toggleSubcategorySelection(cat, subLabel, isNested || false)}
                         disabled={!isNested && !isSubChecked && isCategoryLimitReached}
                         className={`${isSubChecked ? "data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600" : ""}`}
@@ -747,7 +747,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
                       <div className="ml-6 pl-3 border-l border-blue-500/20 space-y-0.5 mb-1">
                         {[...(entry.subSubcategories || [])].sort((a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })).map(ssLabel => {
                           const compositeSsKey = `${cat} > ${subLabel} > ${ssLabel}`;
-                          const isSsChecked = selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ssLabel);
+                          const isSsChecked = selectedSubSubcategories.includes(compositeSsKey);
                           return (
                             <div key={ssLabel} className="flex items-center gap-2 py-0.5">
                               <Checkbox

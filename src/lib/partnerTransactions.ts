@@ -86,7 +86,7 @@ function sanitizePlanName(str: string): string {
 
     // Preserve special feature name
     if (/\bboth\b/i.test(s) && /\bmodule\b/i.test(s)) {
-        return "Both (Module & Home Page)";
+        return "Both (Landing & Home Page)";
     }
 
     // Convert Annual/Yr to Yearly
@@ -121,7 +121,7 @@ function formatCleanPlanName(
     if (type === "feature" || featureId) {
         const f = (featureId || "").toLowerCase();
         // Prefer explicit featureId — never infer from description substrings first.
-        if (f === "both") return "Both (Module & Home Page)";
+        if (f === "both") return "Both (Landing & Home Page)";
         if (f === "home_page") return "Home Page";
         if (f === "landing_page") return "Landing Page";
         if (f) {
@@ -130,7 +130,7 @@ function formatCleanPlanName(
         }
 
         const desc = String(planName || rawDesc || "");
-        if (/\bboth\b/i.test(desc)) return "Both (Module & Home Page)";
+        if (/\bboth\b/i.test(desc)) return "Both (Landing & Home Page)";
         if (/landing page/i.test(desc)) return "Landing Page";
         if (/home page/i.test(desc)) return "Home Page";
         const sanitized = sanitizePlanName(desc);
@@ -141,7 +141,7 @@ function formatCleanPlanName(
     if (planName && typeof planName === "string" && planName.trim()) {
         const pn = planName.trim().replace(/^(Plan|Feature):\s*/i, "");
         if (/\bboth\b/i.test(pn)) {
-            return "Both (Module & Home Page)";
+            return "Both (Landing & Home Page)";
         }
         const sanitized = sanitizePlanName(pn);
         if (sanitized) {
@@ -168,7 +168,7 @@ function formatCleanPlanName(
         else if (baseTier === "enterprise") tierLabel = "Enterprise";
         else if (baseTier === "home_page") tierLabel = "Home Page";
         else if (baseTier === "landing_page") tierLabel = "Landing Page";
-        else if (baseTier === "both") tierLabel = "Both (Module & Home Page)";
+        else if (baseTier === "both") tierLabel = "Both (Landing & Home Page)";
         else {
             tierLabel = sanitizePlanName(baseTier);
         }
@@ -188,7 +188,7 @@ function formatCleanPlanName(
             .replace(/^Spotlight renewal:\s*/i, "")
             .trim();
         if (/\bboth\b/i.test(cleaned)) {
-            return "Both (Module & Home Page)";
+            return "Both (Landing & Home Page)";
         }
         const sanitized = sanitizePlanName(cleaned);
         if (sanitized) return sanitized;
@@ -233,7 +233,7 @@ function formatCleanDescription(type: string, planId: string | null, featureId: 
         const featureLabel =
             f === "landing_page" ? "Landing Page"
             : f === "home_page" ? "Home Page"
-            : f === "both" ? "Both (Module & Home Page)"
+            : f === "both" ? "Both (Landing & Home Page)"
             : f ? cleanTitleCase(f.replace(/spotlight/gi, "").replace(/_/g, " "))
             : "Feature";
         const prev = (previousFeatureId || "").toLowerCase();
@@ -241,7 +241,7 @@ function formatCleanDescription(type: string, planId: string | null, featureId: 
             const prevLabel =
                 prev === "landing_page" ? "Landing Page"
                 : prev === "home_page" ? "Home Page"
-                : prev === "both" ? "Both (Module & Home Page)"
+                : prev === "both" ? "Both (Landing & Home Page)"
                 : prev ? cleanTitleCase(prev.replace(/spotlight/gi, "").replace(/_/g, " "))
                 : "Previous Feature";
             return `Upgrade: ${prevLabel} → ${featureLabel} (prorated)`;

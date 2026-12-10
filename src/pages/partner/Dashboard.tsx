@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authedFetch } from "@/lib/authedFetch";
-import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX } from "@/lib/textLimits";
+import { clampAtWord, limitCounterClass, LISTING_DESCRIPTION_MAX, EVENT_PROFILE_MAX } from "@/lib/textLimits";
 import { useNavigate } from "react-router-dom";
 import { auth, db } from "@/firebase";
 import { doc, getDoc, updateDoc, deleteDoc, collection, query, onSnapshot, where, writeBatch, getDocs } from "firebase/firestore";
@@ -9,7 +9,7 @@ import { onAuthStateChanged, signOut, updatePassword, EmailAuthProvider, reauthe
 import { API_BASE_URL } from "@/apiConfig";
 import { changePartnerPrimaryEmail } from "@/lib/changePartnerPrimaryEmail";
 import { notifyPasswordChanged } from "@/lib/adminCommunityCallables";
-import { buildDisplayCategoryFields, sanitizeLowestLevelSelections } from "@/lib/categorySelection";
+import { buildDisplayCategoryFields, sanitizeLowestLevelSelections, upgradeLegacySelections } from "@/lib/categorySelection";
 import { isValidBusinessAddress } from "@/lib/addressValidation";
 import { getPasswordPolicyChecks, isPasswordPolicyValid, PASSWORD_POLICY_ERROR_MESSAGE } from "@/lib/passwordPolicy";
 import { formatPartnerTransaction, sortPartnerTransactionsNewestFirst, type PartnerTransactionRow } from "@/lib/partnerTransactions";
@@ -173,7 +173,7 @@ function getAvailablePlanUpgradeIds(
 const FEATURE_PLANS = [
     { id: "landing_page", label: "Landing Page Feature", description: "Featured on the category landing page for increased visibility", price: "$700.00", numericPrice: 700, durationDays: 30, countryLimit: 5, categoryLimit: 5, icon: Star },
     { id: "home_page", label: "Home Page Feature", description: "Featured on the home page for maximum brand visibility", price: "$1,000.00", numericPrice: 1000, durationDays: 30, countryLimit: 1, categoryLimit: 2, icon: Crown },
-    { id: "both", label: "Both (Module & Home Page)", description: "Featured on both the category landing page and the home page", price: "$1,500.00", numericPrice: 1500, durationDays: 30, countryLimit: 5, categoryLimit: 2, icon: Star },
+    { id: "both", label: "Both (Landing & Home Page)", description: "Featured on both the category landing page and the home page", price: "$1,500.00", numericPrice: 1500, durationDays: 30, countryLimit: 5, categoryLimit: 2, icon: Star },
 ];
 
 
@@ -1083,8 +1083,8 @@ export default function Dashboard() {
                         companyName: data.businessName || data.companyName || "",
                         companyWebsite: data.companyWebsite || data.website || "",
                         businessPhone: resolvedBusinessPhone,
-                        linkedin: data.linkedInProfileLink || data.linkedin || "",
-                        companyProfile: data.companyProfileText || data.companyProfile || data.description || "",
+                        linkedin: data.linkedInProfileLink || data.linkedinProfile || data.linkedin || "",
+                        companyProfile: data.companyProfileText || data.profileHtml || data.companyProfile || data.description || "",
                         businessAddress: data.businessAddress || data.address || "",
                         businessCountry: resolvedCountry,
                         billingEmail: data.billingEmailAddress || data.billingEmail || "",
@@ -1473,6 +1473,8 @@ export default function Dashboard() {
                     companyWebsite: (profileForm.companyWebsite || "").trim(),
                     businessPhoneNumber: profileForm.businessPhone,
                     linkedInProfileLink: (profileForm.linkedin || "").trim(),
+                    linkedinProfile: (profileForm.linkedin || "").trim(),
+                    linkedin: (profileForm.linkedin || "").trim(),
                     companyProfileText: (profileForm.companyProfile || "").slice(0, COMPANY_PROFILE_MAX_LENGTH),
                     businessAddress: (profileForm.businessAddress || "").trim(),
                     businessCountry: profileForm.businessCountry || "",
@@ -1588,7 +1590,7 @@ export default function Dashboard() {
                 recordDiff("linkedInProfileLink", "LinkedIn profile", partnerData.linkedInProfileLink || partnerData.linkedin || "", nextLinkedin);
                 recordDiff("billingEmailAddress", "Billing email", partnerData.billingEmailAddress || partnerData.billingEmail || "", nextBillingEmail);
                 recordDiff("VAT_ABN_EIN_businessId", "Business ID", partnerData.VAT_ABN_EIN_businessId || partnerData.businessId || "", nextBusinessId);
-                recordDiff("companyProfileText", "Company profile", partnerData.companyProfileText || partnerData.companyProfile || partnerData.description || "", nextCompanyProfile, true);
+                recordDiff("companyProfileText", "Company profile", partnerData.companyProfileText || partnerData.profileHtml || partnerData.companyProfile || partnerData.description || "", nextCompanyProfile, true);
                 recordDiff("businessCountry", "Business headquarters", partnerData.businessCountry || "", nextCountry);
                 recordDiff("businessAddress", "Business address", partnerData.businessAddress || partnerData.address || "", nextAddress, true);
 
@@ -1609,6 +1611,8 @@ export default function Dashboard() {
                     companyWebsite: nextWebsite,
                     businessPhoneNumber: nextBusinessPhone,
                     linkedInProfileLink: nextLinkedin,
+                    linkedinProfile: nextLinkedin,
+                    linkedin: nextLinkedin,
                     companyProfileText: nextCompanyProfile,
                     businessAddress: nextAddress,
                     businessCountry: nextCountry,
@@ -2760,7 +2764,7 @@ export default function Dashboard() {
                 ).toLowerCase().trim();
                 if (s === "home_page" || s.includes("home page")) return "Home Page Feature";
                 if (s === "landing_page" || s.includes("landing page")) return "Landing Page Feature";
-                if (s === "both" || s.includes("both")) return "Both (Module & Home Page)";
+                if (s === "both" || s.includes("both")) return "Feature (Landing & Home Page)";
                 const matched = dynamicFeaturePlans.find((f: any) => f.id === s) || FEATURE_PLANS.find((f: any) => f.id === s);
                 if (matched?.label) return matched.label;
                 if (s && s !== "spotlight" && s !== "feature") {
@@ -2849,7 +2853,26 @@ export default function Dashboard() {
                                         featureAccessEnd ||
                                         featurePaidThrough ||
                                         toDateValue(pastFeatureDoc?.accessThrough);
+                                    // A feature that was cancelled and ended on its own before the plan's
+                                    // failed renewal keeps its own end date (it did not run until the plan ended).
+                                    const featureDeactivatedAt = toDateValue(pastFeatureDoc?.deactivatedAt);
+                                    const featureDocEnd = toDateValue(pastFeatureDoc?.accessThrough);
+                                    const featureEndedBeforeFailure = Boolean(
+                                        nonpayment?.failedStart &&
+                                        featureDeactivatedAt &&
+                                        featureDeactivatedAt.getTime() < nonpayment.failedStart.getTime() - 60 * 1000 &&
+                                        pastFeatureDoc?.source !== "included_plan"
+                                    );
+                                    if (featureEndedBeforeFailure) {
+                                        const ownEnd = featureDocEnd && featureDocEnd.getTime() <= featureDeactivatedAt!.getTime() + 36e5
+                                            ? featureDocEnd
+                                            : featureDeactivatedAt;
+                                        if (!featureOwnedEnd || ownEnd!.getTime() < featureOwnedEnd.getTime()) {
+                                            featureOwnedEnd = ownEnd;
+                                        }
+                                    }
                                     if (
+                                        !featureEndedBeforeFailure &&
                                         nonpayment?.failedStart &&
                                         nonpayment.paidEnd &&
                                         featureOwnedEnd &&
@@ -2910,8 +2933,8 @@ export default function Dashboard() {
                                             <p className="text-xs text-muted-foreground tracking-wider font-bold mb-1 whitespace-nowrap">Next period</p>
                                             <p className="text-sm text-foreground font-medium">
                                                 {nonpayment.failedStart
-                                                    ? `${formatBillingDate(nonpayment.failedStart)} — Payment failed`
-                                                    : "Payment failed"}
+                                                    ? `${formatBillingDate(nonpayment.failedStart)} — Failed Payment`
+                                                    : "Failed Payment"}
                                             </p>
                                         </div>
                                     )}
@@ -3134,8 +3157,8 @@ export default function Dashboard() {
                     >
                         Consulting Service {consultingLock.blocked ? "(limit reached)" : ""}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleAddPlan("jobs")} className="cursor-pointer">Job Listing</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => handleAddPlan("events")} className="cursor-pointer">Event Listing</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => handleAddPlan("jobs")} className="cursor-pointer">Job Listing</DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
         );
@@ -4134,6 +4157,17 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
     }, [selectedCategories, selectedSubcategories, selectedSubSubcategories]);
     const isCategoryLimitReached = maxCategories !== -1 && categoryCount >= maxCategories;
     const { getCategoriesForGroup } = useDirectoryCategories();
+    // Rewrite older parent-less values into full paths so the right boxes show as ticked.
+    const editCatDict = getCategoriesForGroup(listingGroup);
+    useEffect(() => {
+        if (!editCatDict) return;
+        const upgraded = upgradeLegacySelections(editCatDict as any, selectedCategories, selectedSubcategories, selectedSubSubcategories);
+        if (upgraded.changed) {
+            setSelectedSubcategories(upgraded.selectedSubcategories);
+            setSelectedSubSubcategories(upgraded.selectedSubSubcategories);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [editCatDict]);
 
     // Filter countries based on search
     const filteredCountries = SERVICE_COUNTRIES.filter(c =>
@@ -4167,7 +4201,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
             toggleExpandSubcategory(compositeKey);
             return;
         }
-        const isChecked = selectedSubcategories.includes(compositeKey) || selectedSubcategories.includes(sub);
+        const isChecked = selectedSubcategories.includes(compositeKey);
         if (isChecked) {
             setSelectedSubcategories(prev => prev.filter(s => s !== compositeKey && s !== sub));
         } else {
@@ -4177,7 +4211,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
     };
     const toggleSubSubcategorySelection = (cat: string, sub: string, subSub: string) => {
         const compositeKey = `${cat} > ${sub} > ${subSub}`;
-        const isChecked = selectedSubSubcategories.includes(compositeKey) || selectedSubSubcategories.includes(subSub);
+        const isChecked = selectedSubSubcategories.includes(compositeKey);
         if (isChecked) {
             setSelectedSubSubcategories(prev => prev.filter(s => s !== compositeKey && s !== subSub));
         } else {
@@ -4280,11 +4314,11 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                 const subLabel = getSubLabel(entry);
                 const isNested = isBusinessGroup && hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
-                if (selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel)) return true;
+                if (selectedSubcategories.includes(compositeSubKey)) return true;
                 if (isNested && entry.subSubcategories) {
                     return entry.subSubcategories.some((ss) => {
                         const compositeSsKey = `${cat} > ${subLabel} > ${ss}`;
-                        return selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ss);
+                        return selectedSubSubcategories.includes(compositeSsKey);
                     });
                 }
                 return false;
@@ -4315,7 +4349,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                 const subLabel = getSubLabel(entry);
                                 const isNested = isBusinessGroup && hasSubSub(entry);
                                 const compositeSubKey = `${cat} > ${subLabel}`;
-                                const isSubChecked = selectedSubcategories.includes(compositeSubKey) || selectedSubcategories.includes(subLabel);
+                                const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);
                                 return (
                                     <div key={subLabel} className="flex flex-col">
@@ -4327,7 +4361,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                             ) : <span className="w-3.5 h-3.5 flex-shrink-0" />}
                                             <Checkbox
                                                 id={`edit-sub-${cat}-${subLabel}`}
-                                                checked={isNested ? isSubExpanded : isSubChecked}
+                                                checked={isNested ? (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
                                                 onCheckedChange={() => toggleSubcategorySelection(cat, subLabel, isNested || false)}
                                                 disabled={!isNested && !isSubChecked && isCategoryLimitReached}
                                                 className={isSubChecked ? "data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600" : ""}
@@ -4338,7 +4372,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                             <div className="ml-8 pl-3 border-l-2 border-primary/30 space-y-1 mb-1">
                                                 {[...(entry.subSubcategories || [])].sort((a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" })).map((ssLabel: string) => {
                                                     const compositeSsKey = `${cat} > ${subLabel} > ${ssLabel}`;
-                                                    const isSSChecked = selectedSubSubcategories.includes(compositeSsKey) || selectedSubSubcategories.includes(ssLabel);
+                                                    const isSSChecked = selectedSubSubcategories.includes(compositeSsKey);
                                                     return (
                                                         <div key={ssLabel} className="flex items-center gap-1.5 py-0.5">
                                                             <span className="w-3 h-3 flex-shrink-0" />
@@ -4577,8 +4611,8 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                 </div>
                                 <div className="md:col-span-2">
                                     <Label>Event Profile <span className="text-blue-500">*</span></Label>
-                                    <Textarea value={eventProfile} onChange={(e) => setEventProfile(clampAtWord(e.target.value))} className="bg-foreground/5 border-foreground/10 mt-1 min-h-[80px]" />
-                                    <p className={`text-xs text-right mt-1 ${limitCounterClass(eventProfile.length)}`}>{eventProfile.length}/{LISTING_DESCRIPTION_MAX}{eventProfile.length >= LISTING_DESCRIPTION_MAX ? " (limit reached)" : ""}</p>
+                                    <Textarea value={eventProfile} onChange={(e) => setEventProfile(clampAtWord(e.target.value, EVENT_PROFILE_MAX))} className="bg-foreground/5 border-foreground/10 mt-1 min-h-[80px]" />
+                                    <p className={`text-xs text-right mt-1 ${limitCounterClass(eventProfile.length, EVENT_PROFILE_MAX)}`}>{eventProfile.length}/{EVENT_PROFILE_MAX}{eventProfile.length >= EVENT_PROFILE_MAX ? " (limit reached)" : ""}</p>
                                 </div>
                             </div>
                         </div>
