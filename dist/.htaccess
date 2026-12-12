@@ -8,3 +8,13 @@
   RewriteCond %{REQUEST_URI} !^/api [NC]
   RewriteRule . /index.html [L]
 </IfModule>
+
+# Always check for a fresh index.html so new deploys show up right away.
+# Hashed files in /assets can still be cached long-term.
+<IfModule mod_headers.c>
+  <FilesMatch "^(index\.html)?$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+</IfModule>

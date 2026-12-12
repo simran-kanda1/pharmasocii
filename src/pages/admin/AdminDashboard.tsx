@@ -7984,10 +7984,18 @@ function TransactionList({
       const resolvedPlanAmt = resolvePlanRenewalAmount({ planId: l.selectedPlan, group: l.selectedGroup } as any, l, transactions);
       const isFailed = effStatus === "Failed Payment";
       const isIncomplete = effStatus === "Incomplete Payment";
+      // A listing that was paid before and then failed is a failed renewal, dated when it failed.
+      const isFailedRenewal = isFailed && paidListingIds.has(String(l.id));
+      const failedOn =
+        (l as any).failedRenewalPeriodStart ||
+        listingInsights[l.id]?.expiryDate ||
+        (l as any).billingPeriodEnd ||
+        l.updatedAt ||
+        null;
       const syntheticDoc: Record<string, unknown> & { id: string } = {
         id: `listing-${l.id}`,
         partnerId: pid || "",
-        createdAt: l.createdAt || l.updatedAt || null,
+        createdAt: isFailedRenewal ? failedOn : l.createdAt || l.updatedAt || null,
         type: "listing",
         planId: l.selectedPlan || null,
         group: l.selectedGroup || l.__col || null,
@@ -7997,7 +8005,7 @@ function TransactionList({
         amount: resolvedPlanAmt > 0 ? resolvedPlanAmt : 0,
         currency: "usd",
         status: isFailed ? "failed" : isIncomplete ? "incomplete_payment" : "pending_payment",
-        eventType: "initial",
+        eventType: isFailedRenewal ? "renewal" : "initial",
         listingTitle: l.eventName || l.jobTitle || l.title || l.businessName || null,
         businessName: l.businessName || partner?.businessName || "",
         customerEmail: partner?.primaryEmail || "",
