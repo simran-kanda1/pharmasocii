@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { db } from "@/firebase";
 import { doc, getDoc } from "firebase/firestore";
+import { PolicyText } from "@/components/PolicyText";
 
 export default function TermsOfUse() {
   const [customText, setCustomText] = useState<string | null>(null);
@@ -36,7 +37,7 @@ export default function TermsOfUse() {
         <div className="animate-in fade-in slide-in-from-bottom-12 duration-1000 delay-150 fill-mode-both">
           <div className="bg-foreground/5 p-8 md:p-12 rounded-3xl border border-foreground/10 shadow-xl backdrop-blur-sm space-y-8 text-foreground/90 text-sm md:text-base leading-relaxed">
             {customText ? (
-              <div className="whitespace-pre-wrap space-y-4" dangerouslySetInnerHTML={{ __html: customText }} />
+              <PolicyText text={customText} />
             ) : (
               <>
                 <p>

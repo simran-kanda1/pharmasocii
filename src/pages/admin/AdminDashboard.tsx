@@ -2870,6 +2870,7 @@ export default function AdminDashboard() {
           : null,
         featureCancelDate: resolvedFeatureCancelDate,
         featureEndDate,
+        createdByAdmin: Boolean((listing as any)?.createdByAdmin || (partner as any)?.createdByAdmin),
       };
       return acc;
     }, {} as Record<string, any>);
@@ -4101,8 +4102,8 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
                       <option value="all">All Types</option>
                       <option value="business_offerings">Business Offering</option>
                       <option value="consulting">Consulting Service</option>
-                      <option value="jobs">Job</option>
                       <option value="events">Event</option>
+                      <option value="jobs">Job</option>
                     </select>
                     <DateRangeFilter
                       value={listingDateRange}
@@ -4702,183 +4703,6 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
               </div>
             )}
 
-            {/* Section 1: Account Status & Plan */}
-            <div className="border-b pb-2 mb-2">
-              <h3 className="font-semibold text-slate-900 text-sm">Account Status & Plan</h3>
-            </div>
-
-            <Field 
-              label="Selected Group (Business Offerings, Consulting, Events, Jobs)" 
-              value={partnerEditor.selectedGroup || ""} 
-              onChange={(v) => setPartnerEditor((prev) => ({ ...prev, selectedGroup: v }))} 
-              disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-            />
-            <Field 
-              label="Selected Plan" 
-              value={partnerEditor.selectedPlan || ""} 
-              onChange={(v) => setPartnerEditor((prev) => ({ ...prev, selectedPlan: v }))} 
-              disabled={!Boolean(selectedPartner && (selectedPartner as any).createdByAdmin)}
-            />
-
-            {selectedPartner && Boolean((selectedPartner as any).createdByAdmin) && partnerInsights[selectedPartner.id]?.trialInfo && (() => {
-              // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-              const trial = partnerInsights[selectedPartner.id].trialInfo!;
-              return (
-                <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 space-y-3 mt-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold tracking-wider text-slate-500">Trial Period Status</span>
-                    {trial.isExpired ? (
-                      <Badge variant="secondary" className="bg-slate-100 text-slate-600 border-slate-200">Expired</Badge>
-                    ) : (
-                      <Badge className="bg-blue-50 text-blue-700 border-blue-200">Active ({trial.currentDay}/{trial.durationDays} Days)</Badge>
-                    )}
-                  </div>
-                  <div className="text-sm text-slate-600 space-y-1">
-                    <p><strong>Start Date:</strong> {new Date(trial.startDate).toLocaleDateString()}</p>
-                    <p><strong>Expiration:</strong> {new Date(trial.billingPeriodEnd).toLocaleDateString()}</p>
-                  </div>
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-xs font-medium text-slate-500">Extend Trial Period:</p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-1 bg-white hover:bg-slate-100 text-xs py-1"
-                        onClick={() => extendTrial(7)}
-                      >
-                        +7 Days
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-1 bg-white hover:bg-slate-100 text-xs py-1"
-                        onClick={() => extendTrial(30)}
-                      >
-                        +30 Days
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-1 bg-white hover:bg-slate-100 text-xs py-1"
-                        onClick={() => extendTrial(90)}
-                      >
-                        +90 Days
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="pt-1 border-t border-slate-200 space-y-2">
-                    {lastTrialEndMs !== null && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-full text-xs py-1 text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100 hover:border-amber-500"
-                        onClick={() => undoExtension()}
-                      >
-                        ↩ Undo Last Extension (revert to {new Date(lastTrialEndMs).toLocaleDateString()})
-                      </Button>
-                    )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full text-xs py-1 text-rose-600 border-rose-200 bg-white hover:bg-rose-50 hover:border-rose-400"
-                      onClick={() => cancelTrial()}
-                    >
-                      Cancel Trial
-                    </Button>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {selectedPartner && (() => {
-              const partnerFeature = featuredPlans.find((f) => f.partnerId === selectedPartner.id);
-              const partnerListing = listings.find((l) => l.partnerId === selectedPartner.id);
-              const addon =
-                selectedPartner.selectedAddon ||
-                partnerFeature?.featureId ||
-                partnerFeature?.featureName ||
-                partnerListing?.selectedAddon ||
-                (partnerListing as any)?.featuredPlacement;
-              const hasAddon = Boolean(
-                addon &&
-                addon !== "none" &&
-                addon !== "null" &&
-                String(addon).trim() !== ""
-              ) || Boolean(selectedPartner.isFeatured || partnerListing?.isFeatured);
-
-              if (!partnerFeature && !hasAddon) return null;
-
-              const accessDate = partnerFeature?.accessThrough
-                ? new Date(typeof (partnerFeature.accessThrough as any).toDate === 'function' ? (partnerFeature.accessThrough as any).toDate() : partnerFeature.accessThrough)
-                : (selectedPartner.featureSpotlightPaidThrough
-                    ? new Date(typeof (selectedPartner.featureSpotlightPaidThrough as any).toDate === 'function' ? (selectedPartner.featureSpotlightPaidThrough as any).toDate() : selectedPartner.featureSpotlightPaidThrough)
-                    : (partnerListing?.featureSpotlightPaidThrough
-                        ? new Date(typeof (partnerListing.featureSpotlightPaidThrough as any).toDate === 'function' ? (partnerListing.featureSpotlightPaidThrough as any).toDate() : partnerListing.featureSpotlightPaidThrough)
-                        : null));
-
-              const isExpired = accessDate ? accessDate.getTime() < Date.now() : false;
-              const rawName = partnerFeature?.featureName || partnerFeature?.featureId || addon || "Feature Add-on";
-              const featureName =
-                rawName === "home_page"
-                  ? "Home Page Feature"
-                  : rawName === "landing_page"
-                  ? "Landing Page Feature"
-                  : rawName === "both"
-                  ? "Both (Home & Landing Page)"
-                  : String(rawName).replace(/_/g, ' ');
-
-              return (
-                <div className="bg-amber-50/50 p-4 rounded-lg border border-amber-200 space-y-3 mt-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold tracking-wider text-amber-800 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                      Feature Spotlight Status
-                    </span>
-                    {isExpired ? (
-                      <Badge variant="secondary" className="bg-slate-100 text-slate-600 border-slate-200">Expired</Badge>
-                    ) : (
-                      <Badge className="bg-amber-100 text-amber-800 border-amber-300">Active Spotlight</Badge>
-                    )}
-                  </div>
-                  <div className="text-sm text-slate-700 space-y-1">
-                    <p><strong>Feature:</strong> {featureName}</p>
-                    {accessDate && <p><strong>Expiration:</strong> {accessDate.toLocaleDateString()}</p>}
-                  </div>
-                  {Boolean((selectedPartner as any).createdByAdmin) && (
-                    <div className="space-y-1.5 pt-1">
-                      <p className="text-xs font-medium text-amber-900">Extend Feature Spotlight Period:</p>
-                      <div className="flex gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 bg-white hover:bg-amber-100/60 text-xs py-1 border-amber-200"
-                          onClick={() => extendTrial(7)}
-                        >
-                          +7 Days
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 bg-white hover:bg-amber-100/60 text-xs py-1 border-amber-200"
-                          onClick={() => extendTrial(30)}
-                        >
-                          +30 Days
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 bg-white hover:bg-amber-100/60 text-xs py-1 border-amber-200"
-                          onClick={() => extendTrial(90)}
-                        >
-                          +90 Days
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
             {/* Section 2: Contact Information */}
             <div className="border-b pb-2 pt-4 mb-2">
               <h3 className="font-semibold text-slate-900 text-sm">Contact Information</h3>
@@ -5265,35 +5089,7 @@ function getListingCreatedDate(listing: any, insight?: any): Date | null {
                           <p><strong>Feature:</strong> {featureName}</p>
                           {accessDate && <p><strong>Expiration:</strong> {accessDate.toLocaleDateString()}</p>}
                         </div>
-                        <div className="space-y-1.5 pt-1">
-                          <p className="text-xs font-medium text-amber-900">Extend Feature Spotlight Period:</p>
-                          <div className="flex gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="flex-1 bg-white hover:bg-amber-100/60 text-xs py-1 border-amber-200"
-                              onClick={() => extendTrial(7, lPartner, selectedListing)}
-                            >
-                              +7 Days
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="flex-1 bg-white hover:bg-amber-100/60 text-xs py-1 border-amber-200"
-                              onClick={() => extendTrial(30, lPartner, selectedListing)}
-                            >
-                              +30 Days
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="flex-1 bg-white hover:bg-amber-100/60 text-xs py-1 border-amber-200"
-                              onClick={() => extendTrial(90, lPartner, selectedListing)}
-                            >
-                              +90 Days
-                            </Button>
-                          </div>
-                        </div>
+                        <p className="text-xs text-amber-800">The feature follows the plan. Extend the plan above to extend the feature.</p>
                       </div>
                     );
                   })()}
@@ -6247,6 +6043,34 @@ function OverviewTab({
 
   return (
     <div className="space-y-6">
+      <div className="flex justify-end -mb-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={loading}
+          className="gap-1.5 text-xs"
+          title="Download the overview numbers as an Excel file"
+          onClick={() =>
+            downloadRecordsExcel(
+              [
+                { Metric: "Revenue", Value: Number(Number(stats.totalRevenue || 0).toFixed(2)) },
+                { Metric: "Partners", Value: stats.totalPartners ?? 0 },
+                { Metric: "Live Listings", Value: stats.activeListings ?? 0 },
+                { Metric: "Upcoming Renewals (Month)", Value: renewalsThisMonth.length },
+                { Metric: "Upcoming Renewals (Week)", Value: renewalsThisWeek.length },
+                { Metric: "Overdue Renewals", Value: renewalsOverdue.length },
+                { Metric: "Pending Payments", Value: pendingPayments.length },
+                { Metric: "Failed Payments", Value: failedPayments.length },
+                { Metric: "Exported On", Value: new Date().toLocaleString("en-US") },
+              ],
+              "pharmasocii-overview",
+              "Overview",
+            )
+          }
+        >
+          <Download className="w-3.5 h-3.5" /> Export overview
+        </Button>
+      </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <StatCard label="Revenue" value={loading ? "…" : `$${Number(stats.totalRevenue || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} />
         <StatCard label="Partners" value={loading ? "…" : stats.totalPartners} />
@@ -6466,9 +6290,35 @@ function OverviewTab({
               <CardTitle className="tracking-normal">Pending Payments</CardTitle>
               <CardDescription className="leading-relaxed">Checkouts started that have not been completed.</CardDescription>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => onOpenTransactions("pending")} className="text-xs text-slate-600 hover:text-slate-900">
-              View all
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={pendingPayments.length === 0}
+                onClick={() => {
+                  const fmtDate = (d: any) => (d instanceof Date && !isNaN(d.getTime()) ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
+                  downloadRecordsExcel(
+                    pendingPayments.map((item: any) => ({
+                      Date: fmtDate(item.dateObj),
+                      "Business Name": item.businessName || "",
+                      "Listing Name": item.listingName || "",
+                      "Plan / Feature": item.itemLabel || "",
+                      Amount: item.amountDisplay || "",
+                      Status: "Pending Payment",
+                    })),
+                    "pharmasocii-pending-payments",
+                    "Pending Payments",
+                  );
+                }}
+                className="text-xs text-slate-600 hover:text-slate-900 gap-1"
+                title="Download as an Excel file"
+              >
+                <Download className="w-3.5 h-3.5" /> Export
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onOpenTransactions("pending")} className="text-xs text-slate-600 hover:text-slate-900">
+                View all
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             {pendingPayments.length === 0 ? (
@@ -6521,9 +6371,35 @@ function OverviewTab({
               <CardTitle className="tracking-normal">Failed Payments</CardTitle>
               <CardDescription className="leading-relaxed">Charges, renewals, or checkouts where payment did not go through.</CardDescription>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => onOpenTransactions("failed")} className="text-xs text-slate-600 hover:text-slate-900">
-              View all
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={failedPayments.length === 0}
+                onClick={() => {
+                  const fmtDate = (d: any) => (d instanceof Date && !isNaN(d.getTime()) ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
+                  downloadRecordsExcel(
+                    failedPayments.map((item: any) => ({
+                      Date: fmtDate(item.dateObj),
+                      "Business Name": item.businessName || "",
+                      "Listing Name": item.listingName || "",
+                      "Plan / Feature": item.itemLabel || "",
+                      Amount: item.amountDisplay || "",
+                      Status: "Failed Payment",
+                    })),
+                    "pharmasocii-failed-payments",
+                    "Failed Payments",
+                  );
+                }}
+                className="text-xs text-slate-600 hover:text-slate-900 gap-1"
+                title="Download as an Excel file"
+              >
+                <Download className="w-3.5 h-3.5" /> Export
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => onOpenTransactions("failed")} className="text-xs text-slate-600 hover:text-slate-900">
+                View all
+              </Button>
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             {failedPayments.length === 0 ? (
@@ -6581,9 +6457,39 @@ function OverviewTab({
             <CardTitle className="tracking-normal">Recent Transactions</CardTitle>
             <CardDescription className="leading-relaxed">Latest 7 successful platform payments.</CardDescription>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => onOpenTransactions("completed")} className="text-xs text-slate-600 hover:text-slate-900">
-            View all
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={recentSuccessfulTransactions.length === 0}
+              onClick={() => {
+                const toD = (v: any): Date | null => {
+                  if (!v) return null;
+                  if (typeof v?.toDate === "function") return v.toDate();
+                  if (typeof v?.seconds === "number") return new Date(v.seconds * 1000);
+                  const d = new Date(v);
+                  return isNaN(d.getTime()) ? null : d;
+                };
+                downloadRecordsExcel(
+                  recentSuccessfulTransactions.map((t: any) => ({
+                    Date: toD(t.createdAt)?.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) || "",
+                    Partner: t.customerEmail || "",
+                    "Business Name": t.businessName || "",
+                    Amount: typeof t.amount === "number" ? Number(t.amount.toFixed(2)) : "",
+                  })),
+                  "pharmasocii-recent-transactions",
+                  "Recent Transactions",
+                );
+              }}
+              className="text-xs text-slate-600 hover:text-slate-900 gap-1"
+              title="Download as an Excel file"
+            >
+              <Download className="w-3.5 h-3.5" /> Export
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => onOpenTransactions("completed")} className="text-xs text-slate-600 hover:text-slate-900">
+              View all
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-auto max-h-[420px] admin-table-scrollbar">
@@ -7457,7 +7363,14 @@ function ListingsList({
               return (
                 <TableRow key={listing.__path} className="hover:bg-slate-50/70">
                   <TableCell className="pl-6">
-                    <p className="font-medium">{businessName}</p>
+                    {insight?.createdByAdmin ? (
+                      <div className="flex items-center gap-2">
+                        <p className="font-semibold text-violet-700">{businessName}</p>
+                        <Badge className="bg-violet-50 text-violet-700 border-violet-200 text-[10px] px-1.5 py-0 shadow-none">By Admin</Badge>
+                      </div>
+                    ) : (
+                      <p className="font-medium">{businessName}</p>
+                    )}
                   </TableCell>
                   <TableCell>
                     <p className="font-medium text-slate-700">{listingName}</p>

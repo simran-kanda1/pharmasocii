@@ -794,6 +794,8 @@ export default function ListingDetail() {
                                             </div>
                                         )}
                                         {(() => {
+                                            // Events show their categories once, in the "Event Categories & Topics" table below.
+                                            if (groupedCategories.length > 0) return null;
                                             if (groupedCategories.length > 0) {
                                                 const initialLimit = 2;
                                                 const hasMore = groupedCategories.length > initialLimit;

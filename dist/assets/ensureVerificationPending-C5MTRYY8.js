@@ -1,0 +1,1 @@
+import{aD as t,aE as n}from"./index-qAEnd1nt.js";async function r(){const a=t(n,"ensureVerificationPending");try{const e=(await a({})).data;return e.ok?{ok:!0,skipped:e.skipped,hasLink:e.hasLink,status:e.status,message:e.message}:{ok:!1,message:"Request failed."}}catch(s){const e=s;return{ok:!1,message:e?.message?String(e.message):String(s)}}}export{r as e};
