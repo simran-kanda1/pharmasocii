@@ -794,8 +794,6 @@ export default function ListingDetail() {
                                             </div>
                                         )}
                                         {(() => {
-                                            // Events show their categories once, in the "Event Categories & Topics" table below.
-                                            if (groupedCategories.length > 0) return null;
                                             if (groupedCategories.length > 0) {
                                                 const initialLimit = 2;
                                                 const hasMore = groupedCategories.length > initialLimit;
@@ -1296,12 +1294,13 @@ export default function ListingDetail() {
                 )}
 
                 {/* Tier 1 & 2: Categories & Subcategories Table */}
-                {(type === "business" || type === "consulting" || type === "events") && groupedCategories.length > 0 && (
+                {/* Events show their categories once, in the summary card at the top. */}
+                {(type === "business" || type === "consulting") && groupedCategories.length > 0 && (
                     <div className="mb-12">
                         <Card className="rounded-3xl border-foreground/10 shadow-lg overflow-hidden">
                             <div className="bg-muted/30 px-8 py-5 border-b border-foreground/10">
                                 <h3 className="text-lg font-black text-foreground tracking-wider flex items-center gap-2">
-                                    <Globe className="w-5 h-5 text-primary" /> {type === "events" ? "Event Categories & Topics" : "Areas & Categories"}
+                                    <Globe className="w-5 h-5 text-primary" /> Areas & Categories
                                 </h3>
                             </div>
                             <table className="w-full text-left border-collapse">
