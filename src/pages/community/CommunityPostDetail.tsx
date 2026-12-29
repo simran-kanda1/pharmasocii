@@ -975,7 +975,7 @@ function CommentComposer({
       />
       {canEngage && (
         <div className="flex justify-end mt-1">
-          <span className={`text-[11px] ${commentText.length >= maxLen ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>
+          <span className={`text-[11px] text-muted-foreground`}>
             {commentText.length}/{maxLen}
           </span>
         </div>

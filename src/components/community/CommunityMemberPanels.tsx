@@ -608,7 +608,7 @@ export function CommunityMemberPanels({
           <div className="space-y-2">
             <div className="flex justify-between items-center">
               <Label htmlFor="aboutMe">Tagline (About me tagline)</Label>
-              <span className={`text-[11px] ${aboutMe.length >= 25 ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{aboutMe.length}/25</span>
+              <span className={`text-[11px] text-muted-foreground`}>{aboutMe.length}/25</span>
             </div>
             <Input
               id="aboutMe"

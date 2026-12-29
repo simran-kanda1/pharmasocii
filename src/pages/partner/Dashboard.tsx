@@ -3721,7 +3721,7 @@ export default function Dashboard() {
                             className={`h-40 bg-foreground/5 resize-none text-sm border-foreground/10`}
                             placeholder="Briefly describe your company's mission and offerings..."
                         />
-                        <p className={`text-xs text-right ${(profileForm.companyProfile || "").length >= COMPANY_PROFILE_MAX_LENGTH ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{(profileForm.companyProfile || "").length}/{COMPANY_PROFILE_MAX_LENGTH}</p>
+                        <p className={`text-xs text-right text-muted-foreground`}>{(profileForm.companyProfile || "").length}/{COMPANY_PROFILE_MAX_LENGTH}</p>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                         <div className="space-y-2">
@@ -4695,7 +4695,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                             onChange={(e) => setAgendaHighlights(e.target.value.slice(0, AGENDA_HIGHLIGHTS_MAX))}
                                             className="bg-foreground/5 border-foreground/10 mt-1 min-h-[100px]"
                                         />
-                                        <p className={`text-xs text-right mt-1 ${agendaHighlights.length >= AGENDA_HIGHLIGHTS_MAX ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{agendaHighlights.length}/{AGENDA_HIGHLIGHTS_MAX}</p>
+                                        <p className={`text-xs text-right mt-1 text-muted-foreground`}>{agendaHighlights.length}/{AGENDA_HIGHLIGHTS_MAX}</p>
                                     </div>
                                     <div className="space-y-2">
                                         <Label>Full Agenda (PDF) <span className="text-blue-500">*</span></Label>

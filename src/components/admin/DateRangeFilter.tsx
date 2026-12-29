@@ -14,6 +14,10 @@ interface DateRangeFilterProps {
   onChange: (val: DateRangeValue) => void;
   label?: string;
   className?: string;
+  /** Popover heading; defaults to "Filter by Created Date". */
+  heading?: string;
+  /** Which edge of the button the popover lines up with (use "right" near the right edge of the page). */
+  align?: "left" | "right";
 }
 
 const MONTH_NAMES = [
@@ -52,6 +56,8 @@ export function DateRangeFilter({
   onChange,
   label = "Date Created",
   className = "",
+  heading = "Filter by Created Date",
+  align = "left",
 }: DateRangeFilterProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -99,6 +105,13 @@ export function DateRangeFilter({
       e.preventDefault();
     }
     onChange({ startDate: "", endDate: "", month: "", year: "" });
+  };
+
+  const handleSelectToday = () => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    onChange({ startDate: today, endDate: today, month: "", year: "" });
+    setIsOpen(false);
   };
 
   const handleSelectThisMonth = () => {
@@ -182,12 +195,12 @@ export function DateRangeFilter({
 
       {/* Popover Dropdown Panel */}
       {isOpen && (
-        <div className="absolute left-0 sm:right-auto mt-1.5 w-[330px] sm:w-[360px] bg-white border border-slate-200 shadow-xl rounded-xl p-4 z-50 text-slate-800 animate-in fade-in-50 zoom-in-95">
+        <div className={`absolute ${align === "right" ? "right-0" : "left-0 sm:right-auto"} mt-1.5 w-[330px] sm:w-[360px] bg-white border border-slate-200 shadow-xl rounded-xl p-4 z-50 text-slate-800 animate-in fade-in-50 zoom-in-95`}>
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <Calendar className="w-4 h-4 text-primary" />
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                Filter by Created Date
+                {heading}
               </h4>
             </div>
             {hasFilter && (
@@ -206,7 +219,14 @@ export function DateRangeFilter({
             <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">
               Quick Presets
             </span>
-            <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <div className="grid grid-cols-2 gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={handleSelectToday}
+                className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md text-slate-700 font-medium text-center transition-colors truncate"
+              >
+                Today
+              </button>
               <button
                 type="button"
                 onClick={handleSelectThisMonth}

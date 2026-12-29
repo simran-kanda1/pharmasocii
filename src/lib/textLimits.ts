@@ -17,7 +17,7 @@ export function clampAtWord(value: string, max: number = LISTING_DESCRIPTION_MAX
 
 /** Counter text + style for a limited textarea. */
 export function limitCounterClass(length: number, max: number = LISTING_DESCRIPTION_MAX): string {
-    if (length >= max) return "text-red-600 font-semibold";
-    if (length >= max * 0.9) return "text-amber-600";
+    // Counters stay neutral grey at every length (no warning colours).
+    void length; void max;
     return "text-muted-foreground";
 }

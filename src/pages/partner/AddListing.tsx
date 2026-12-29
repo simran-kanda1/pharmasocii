@@ -1135,7 +1135,7 @@ export default function AddListing() {
                                                         className="min-h-[120px] bg-muted/40 border-foreground/10 resize-none text-sm"
                                                         placeholder="Short summary of sessions, themes, and speakers…"
                                                     />
-                                                    <p className={`text-xs text-right ${eventData.agendaHighlights.length >= AGENDA_HIGHLIGHTS_MAX ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{eventData.agendaHighlights.length}/{AGENDA_HIGHLIGHTS_MAX}</p>
+                                                    <p className={`text-xs text-right text-muted-foreground`}>{eventData.agendaHighlights.length}/{AGENDA_HIGHLIGHTS_MAX}</p>
                                                 </div>
                                                 <div className="space-y-2">
                                                     <Label>Full Agenda (PDF) <span className="text-blue-500">*</span></Label>

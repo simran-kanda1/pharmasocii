@@ -1199,7 +1199,7 @@ export default function CompleteProfile() {
                                 <div className="space-y-2 md:col-span-1">
                                     <Label htmlFor="companyProfile">Company Profile <span className="text-blue-500">*</span></Label>
                                     <Textarea id="companyProfile" value={formData.companyProfile} onChange={handleChange} maxLength={COMPANY_PROFILE_MAX_LENGTH} required className="h-40 bg-muted/40 border-foreground/10 resize-none text-sm" placeholder="Briefly describe your company's mission and offerings..." />
-                                    <p className={`text-xs text-right ${formData.companyProfile.length >= COMPANY_PROFILE_MAX_LENGTH ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{formData.companyProfile.length}/{COMPANY_PROFILE_MAX_LENGTH}</p>
+                                    <p className={`text-xs text-right text-muted-foreground`}>{formData.companyProfile.length}/{COMPANY_PROFILE_MAX_LENGTH}</p>
                                 </div>
                                 <div className="space-y-4 md:col-span-1">
                                     <div className="space-y-2">
@@ -1485,7 +1485,7 @@ export default function CompleteProfile() {
                                                             className="min-h-[120px] bg-muted/40 border-foreground/10 resize-none text-sm"
                                                             placeholder="Short summary of sessions, themes, and speakers…"
                                                         />
-                                                        <p className={`text-xs text-right ${eventData.agendaHighlights.length >= AGENDA_HIGHLIGHTS_MAX ? 'text-blue-500 font-bold' : 'text-muted-foreground'}`}>{eventData.agendaHighlights.length}/{AGENDA_HIGHLIGHTS_MAX}</p>
+                                                        <p className={`text-xs text-right text-muted-foreground`}>{eventData.agendaHighlights.length}/{AGENDA_HIGHLIGHTS_MAX}</p>
                                                     </div>
                                                     <div className="space-y-2">
                                                         <Label>Full Agenda (PDF) <span className="text-blue-500">*</span></Label>

@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Ban,
-  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -5602,8 +5601,9 @@ function OverviewTab({
         insight?.businessName ||
         "—";
       const listingName = getListingTitle(linkedListing, businessName);
-      const groupLabel = formatAuditGroupCode(plan.group || linkedListing?.selectedGroup || linkedListing?.__col, plan.planId);
-      const itemLabel = formatAuditPlanType(plan.planId || plan.planName, groupLabel);
+      // Overview uses full names; the short audit codes (B / C / PP Monthly) are for the audit trail only.
+      const groupLabel = formatGroupFullName(formatAuditGroupCode(plan.group || linkedListing?.selectedGroup || linkedListing?.__col, plan.planId));
+      const itemLabel = formatPlanTierName(plan.planId || plan.planName);
 
       const contactName =
         partner?.primaryName ||
@@ -5689,7 +5689,7 @@ function OverviewTab({
 
       const businessName = partner?.businessName || linkedListing?.businessName || "—";
       const listingName = getListingTitle(linkedListing, businessName);
-      const groupLabel = formatAuditGroupCode(linkedListing?.selectedGroup || linkedListing?.__col, linkedListing?.selectedPlan);
+      const groupLabel = formatGroupFullName(formatAuditGroupCode(linkedListing?.selectedGroup || linkedListing?.__col, linkedListing?.selectedPlan));
       const itemLabel = formatAuditFeatureType(feat.featureId || feat.featureName);
 
       const contactName =
@@ -5942,8 +5942,7 @@ function OverviewTab({
       const partner = l.partnerId ? partnerById.get(l.partnerId) : undefined;
       const businessName = l.businessName || partner?.businessName || "—";
       const listingName = getListingTitle(l, businessName);
-      const grp = formatAuditGroupCode(l.selectedGroup || l.__col, l.selectedPlan);
-      const itemLabel = formatAuditPlanType(l.selectedPlan, grp);
+      const itemLabel = formatPlanTierName(l.selectedPlan);
       const dateObj = toDateSafe(l.createdAt || (l as any).updatedAt);
 
       const resolvedPlanAmt = resolvePlanRenewalAmount({ planId: l.selectedPlan, group: l.selectedGroup } as any, l, transactions);
@@ -7519,8 +7518,10 @@ function TransactionList({
 }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "pending" | "failed" | "incomplete">(initialStatusFilter);
-  const [dateFilter, setDateFilter] = useState("");
-  const dateInputRef = useRef<HTMLInputElement>(null);
+  const EMPTY_TXN_DATE_RANGE: DateRangeValue = { startDate: "", endDate: "", month: "", year: "" };
+  const [dateRange, setDateRange] = useState<DateRangeValue>(EMPTY_TXN_DATE_RANGE);
+  const dateFilterActive = Boolean(dateRange.startDate || dateRange.endDate || dateRange.month || dateRange.year);
+  const dateFilterKey = `${dateRange.startDate}|${dateRange.endDate}|${dateRange.month}|${dateRange.year}`;
 
   const formatDisplayDate = (dStr: string): string => {
     if (!dStr) return "";
@@ -7535,22 +7536,42 @@ function TransactionList({
     });
   };
 
-  const matchesDateFilter = (r: PartnerTransactionRow, filterStr: string): boolean => {
-    if (!filterStr) return true;
-    const [y, m, d] = filterStr.split("-");
-    const targetDateDisplay = `${m}/${d}/${y}`;
-    if (r.dateDisplay === targetDateDisplay) return true;
+  // The transaction's day, as a local date (from its timestamp, or its MM/DD/YYYY display date).
+  const getTxnDate = (r: PartnerTransactionRow): Date | null => {
     if (r.createdAtIso) {
-      if (r.createdAtIso.startsWith(filterStr)) return true;
       const dt = new Date(r.createdAtIso);
-      if (!isNaN(dt.getTime())) {
-        const dtY = dt.getFullYear();
-        const dtM = String(dt.getMonth() + 1).padStart(2, "0");
-        const dtD = String(dt.getDate()).padStart(2, "0");
-        if (`${dtY}-${dtM}-${dtD}` === filterStr) return true;
-      }
+      if (!isNaN(dt.getTime())) return dt;
     }
-    return false;
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(r.dateDisplay || "");
+    if (m) return new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]));
+    return null;
+  };
+
+  // Same rules as the Listings "Date Created" filter: a From/To range, or a month and/or year.
+  const matchesDateFilter = (r: PartnerTransactionRow): boolean => {
+    if (!dateFilterActive) return true;
+    const dt = getTxnDate(r);
+    if (!dt) return false;
+    if (dateRange.startDate && dt.getTime() < new Date(dateRange.startDate + "T00:00:00").getTime()) return false;
+    if (dateRange.endDate && dt.getTime() > new Date(dateRange.endDate + "T23:59:59.999").getTime()) return false;
+    if (!dateRange.startDate && !dateRange.endDate) {
+      if (dateRange.year && dt.getFullYear().toString() !== dateRange.year) return false;
+      if (dateRange.month && (dt.getMonth() + 1).toString() !== dateRange.month) return false;
+    }
+    return true;
+  };
+
+  const describeDateFilter = (): string => {
+    const { startDate, endDate, month, year } = dateRange;
+    if (startDate && endDate) {
+      return startDate === endDate
+        ? `on ${formatDisplayDate(startDate)}`
+        : `between ${formatDisplayDate(startDate)} and ${formatDisplayDate(endDate)}`;
+    }
+    if (startDate) return `since ${formatDisplayDate(startDate)}`;
+    if (endDate) return `up to ${formatDisplayDate(endDate)}`;
+    const monthName = month ? new Date(2000, Number(month) - 1, 1).toLocaleDateString("en-US", { month: "long" }) : "";
+    return `in ${[monthName, year].filter(Boolean).join(" ")}`;
   };
 
   useEffect(() => {
@@ -8037,7 +8058,7 @@ function TransactionList({
   }, [transactions, auditLogs, listings, partnerPlans, featuredPlans, listingInsights, partnerMap, listingNameLookup, resolvePartnerForTxn, getPartnerPrimaryName]);
 
   const counts = useMemo(() => {
-    const baseList = dateFilter ? rows.filter((r) => matchesDateFilter(r, dateFilter)) : rows;
+    const baseList = dateFilterActive ? rows.filter((r) => matchesDateFilter(r)) : rows;
     let completed = 0;
     let pending = 0;
     let failed = 0;
@@ -8056,7 +8077,7 @@ function TransactionList({
       }
     }
     return { all: baseList.length, completed, pending, failed };
-  }, [rows, dateFilter]);
+  }, [rows, dateFilterKey]);
 
   const filtered = useMemo(() => {
     let list = rows;
@@ -8074,8 +8095,8 @@ function TransactionList({
       );
     }
 
-    if (dateFilter) {
-      list = list.filter((r) => matchesDateFilter(r, dateFilter));
+    if (dateFilterActive) {
+      list = list.filter((r) => matchesDateFilter(r));
     }
 
     const q = search.trim().toLowerCase();
@@ -8106,7 +8127,7 @@ function TransactionList({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [rows, statusFilter, dateFilter, search, partnerMap, resolvePartnerForTxn, getPartnerPrimaryName]);
+  }, [rows, statusFilter, dateFilterKey, search, partnerMap, resolvePartnerForTxn, getPartnerPrimaryName]);
 
   const {
     page: txnPage,
@@ -8122,7 +8143,7 @@ function TransactionList({
 
   useEffect(() => {
     setTxnPage(1);
-  }, [statusFilter, search, dateFilter, setTxnPage]);
+  }, [statusFilter, search, dateFilterKey, setTxnPage]);
 
   const handleExport = (format: "csv" | "xlsx" | "pdf") => {
     if (filtered.length === 0) return;
@@ -8190,49 +8211,14 @@ function TransactionList({
               className="pl-9 h-10 w-full sm:w-64 bg-white"
             />
           </div>
-          <div className="relative inline-flex items-center">
-            <input
-              ref={dateInputRef}
-              type="date"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-              title="Click to select a date on calendar"
-              onClick={(e) => {
-                if (typeof (e.currentTarget as any).showPicker === "function") {
-                  try {
-                    (e.currentTarget as any).showPicker();
-                  } catch {}
-                }
-              }}
-            />
-            <Button
-              type="button"
-              variant={dateFilter ? "default" : "outline"}
-              className={`h-10 text-xs shrink-0 font-medium ${
-                dateFilter
-                  ? "bg-slate-900 text-white shadow-sm pr-8"
-                  : "bg-white text-slate-700 hover:bg-slate-50 border-slate-200"
-              }`}
-            >
-              <Calendar className={`w-4 h-4 mr-2 ${dateFilter ? "text-white" : "text-slate-500"}`} />
-              <span>{dateFilter ? formatDisplayDate(dateFilter) : "Filter by date"}</span>
-            </Button>
-            {dateFilter && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  setDateFilter("");
-                }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 p-1 text-slate-400 hover:text-white rounded-full transition-colors"
-                title="Clear date filter"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          <DateRangeFilter
+            value={dateRange}
+            onChange={setDateRange}
+            label="Filter by date"
+            heading="Filter by Transaction Date"
+            align="right"
+            className="[&>button]:h-10"
+          />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" className="h-10 shrink-0" disabled={filtered.length === 0}>
@@ -8268,21 +8254,21 @@ function TransactionList({
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
           <SearchX className="w-8 h-8 text-slate-300 mb-2 mx-auto" />
           <p className="text-sm text-slate-600">
-            {dateFilter
-              ? `No transactions recorded on ${formatDisplayDate(dateFilter)}${search.trim() ? ` matching “${search.trim()}”` : ""}.`
+            {dateFilterActive
+              ? `No transactions recorded ${describeDateFilter()}${search.trim() ? ` matching “${search.trim()}”` : ""}.`
               : statusFilter !== "all"
                 ? `No ${statusFilter === "pending" ? "pending" : "failed"} payments found${search.trim() ? ` matching “${search.trim()}”` : ""}.`
                 : search.trim()
                   ? `No transactions match “${search.trim()}”.`
                   : "No transactions match your current filters."}
           </p>
-          {(dateFilter || statusFilter !== "all" || search.trim()) && (
+          {(dateFilterActive || statusFilter !== "all" || search.trim()) && (
             <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
-              {dateFilter && (
+              {dateFilterActive && (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setDateFilter("")}
+                  onClick={() => setDateRange(EMPTY_TXN_DATE_RANGE)}
                   className="text-xs"
                 >
                   Clear date filter
@@ -8836,6 +8822,24 @@ function formatAuditGroupCode(rawGroupOrCollection?: string, planId?: string): s
     return "Event";
   }
   return "-";
+}
+
+// Full group name for the Overview tables (the audit trail keeps the short codes).
+function formatGroupFullName(code: string): string {
+  if (code === "B") return "Business Offering";
+  if (code === "C") return "Consulting Service";
+  return code;
+}
+
+// Plan tier only ("Premium Plus"); the billing cycle has its own column.
+function formatPlanTierName(planId?: string): string {
+  const p = String(planId || "").toLowerCase().trim();
+  if (!p || p === "none" || p === "-") return "-";
+  if (p.includes("premium_plus") || p.includes("premium plus")) return "Premium Plus";
+  if (p.includes("premium")) return "Premium";
+  if (p.includes("standard")) return "Standard";
+  if (p.includes("basic")) return "Basic";
+  return formatUserPlan(planId);
 }
 
 function formatAuditFeatureType(featureId?: string): string {
