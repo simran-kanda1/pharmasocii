@@ -10,7 +10,8 @@
  * Partner emails: onPartnerEmailQueued (partnerEmailQueue) + onPartnerProfileUpdated.
  * The admin log shows plan and profile-change emails only. cleanupEmailLog deletes
  * partner log rows after 30 days. Welcome/plan emails are enqueued by the Stripe
- * server after paid checkout.
+ * server after paid checkout. Payment-failed and on-hold emails are enqueued by
+ * server/paymentRecovery.js, which processPaymentRecovery runs every hour.
  *
  * Deploy: cd functions && npm install && cd .. && firebase deploy --only functions,firestore:rules,firestore:indexes
  *
@@ -145,36 +146,70 @@ exports.advanceStaleTestClocks = onSchedule(
         region: "us-central1",
     },
     async () => {
-        const baseUrl = String(process.env.BILLING_API_URL || "https://pharmasocii.onrender.com").replace(/\/$/, "");
-        const cronSecret = process.env.CRON_SECRET;
-        if (!cronSecret || cronSecret === "replace-with-shared-secret") {
-            console.warn("advanceStaleTestClocks: CRON_SECRET missing or still placeholder; skipping.");
-            return;
-        }
-        const url = `${baseUrl}/api/cron/advance-stale-test-clocks`;
-        const res = await fetch(url, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "x-cron-secret": cronSecret,
-            },
-            body: "{}",
-            signal: AbortSignal.timeout(60000),
-        });
-        const text = await res.text();
-        let body = text;
-        try {
-            body = JSON.parse(text);
-        } catch {
-            /* keep text */
-        }
         // 202 = accepted for background processing (long catch-ups).
-        if (!res.ok) {
-            console.error("advanceStaleTestClocks failed", res.status, body);
-            throw new Error(`advance-stale-test-clocks HTTP ${res.status}`);
-        }
-        console.log("advanceStaleTestClocks ok", res.status, body);
+        await callBillingServer("/api/cron/advance-stale-test-clocks");
     }
+);
+
+/** POST to the billing server with the shared secret. Skips quietly when the secret is not set. */
+async function callBillingServer(path, body = {}, timeoutMs = 60000) {
+    const baseUrl = String(process.env.BILLING_API_URL || "https://pharmasocii.onrender.com").replace(/\/$/, "");
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret || cronSecret === "replace-with-shared-secret") {
+        console.warn(`${path}: CRON_SECRET missing or still placeholder; skipping.`);
+        return;
+    }
+    const res = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-cron-secret": cronSecret },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+        console.error(`${path} failed`, res.status, text);
+        throw new Error(`${path} HTTP ${res.status}`);
+    }
+    console.log(`${path} ok`, res.status, text);
+}
+
+/** Failed renewals: send due emails, notice payments, and apply the hold on day 7. */
+exports.processPaymentRecovery = onSchedule(
+    {
+        schedule: "every 60 minutes",
+        timeZone: "Etc/UTC",
+        retryCount: 2,
+        timeoutSeconds: 300,
+        region: "us-central1",
+    },
+    async () => {
+        await callBillingServer("/api/cron/process-payment-recovery", {}, 280000);
+    }
+);
+
+/** Profile fields that are copied to the partner's Stripe customer. */
+const STRIPE_PROFILE_FIELDS = [
+    "businessName", "companyName", "primaryName", "firstName", "lastName",
+    "primaryEmail", "billingEmailAddress", "phoneNumber", "businessPhoneNumber",
+    "businessAddress", "addressHtml", "businessCountry", "VAT_ABN_EIN_businessId", "businessId",
+];
+
+/** Runs for profile edits by the partner and by an admin. */
+exports.syncPartnerProfileToStripe = onDocumentUpdated(
+    {
+        document: "partnersCollection/{partnerId}",
+        region: "us-central1",
+    },
+    async (event) => {
+        const before = event.data?.before?.data() || {};
+        const after = event.data?.after?.data() || {};
+        if (!after.stripeCustomerId) return;
+        const changed = STRIPE_PROFILE_FIELDS.some(
+            (field) => String(before[field] || "").trim() !== String(after[field] || "").trim(),
+        );
+        if (!changed) return;
+        await callBillingServer("/api/cron/sync-partner-customer", { partnerId: event.params.partnerId });
+    },
 );
 
 const SPAM_THRESHOLD = 3;
@@ -1842,7 +1877,12 @@ exports.changePartnerPrimaryEmail = onCall({ region: "us-central1", cors: true }
 
 // ─── Partner transactional emails (welcome / account / plan) ─────────────────
 
-const PARTNER_EMAIL_PRIMARY_ONLY = new Set(["partner_welcome", "partner_plan_changed"]);
+const PARTNER_EMAIL_PRIMARY_ONLY = new Set([
+    "partner_welcome",
+    "partner_plan_changed",
+    "partner_payment_failed",
+    "partner_account_on_hold",
+]);
 const PARTNER_EMAIL_PRIMARY_AND_SECONDARY = new Set(["partner_account_updated"]);
 
 function getPartnerSiteUrl() {

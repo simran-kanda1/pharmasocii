@@ -56,6 +56,28 @@ function linkLine(siteUrl) {
     };
 }
 
+/** Sent on days 0, 1, 3 and 5 after a renewal fails. Schedule: server/paymentRecovery.js */
+const PAYMENT_FAILED_PARAGRAPHS = [
+    "We were unable to process your recent payment. To avoid any disruption in access to our platform, please update your payment information within 7 days of the first notice.",
+    "If payment details are not updated in this timeframe, your account will be placed on hold until the payment is successfully processed.",
+    "To update your payment information, please log in to your account. If you need any assistance, don’t hesitate to contact us.",
+    "Thank you for your prompt attention to this matter.",
+    "Best regards,\nPharma SocII Team",
+];
+
+/** Sent on day 7 when the listing is hidden, and again the day after. */
+const ACCOUNT_ON_HOLD_PARAGRAPHS = [
+    "We were unable to process your recent payment, and as a result, your account has been placed on hold.",
+    "To reactivate your account, please update your payment information within the next 2–3 business days.",
+    "You can update your payment details by logging into your account.",
+    "If you have any questions or require assistance, feel free to contact us. Thank you for your prompt attention to this matter.",
+    "Best regards,\nPharma SocII Team",
+];
+
+const paragraphsText = (paragraphs) => paragraphs.join("\n\n");
+const paragraphsHtml = (paragraphs) =>
+    paragraphs.map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br/>")}</p>`).join("");
+
 const templates = {
     partner_welcome: {
         subject: () => "Welcome to Pharma SocII",
@@ -119,6 +141,16 @@ const templates = {
                     site.html,
             );
         },
+    },
+    partner_payment_failed: {
+        subject: () => "Action required: payment did not process",
+        text: (payload) => wrapText(paragraphsText(PAYMENT_FAILED_PARAGRAPHS) + linkLine(payload.siteUrl).text),
+        html: (payload) => wrapHtml(paragraphsHtml(PAYMENT_FAILED_PARAGRAPHS) + linkLine(payload.siteUrl).html),
+    },
+    partner_account_on_hold: {
+        subject: () => "Account on hold – please update payment information",
+        text: (payload) => wrapText(paragraphsText(ACCOUNT_ON_HOLD_PARAGRAPHS) + linkLine(payload.siteUrl).text),
+        html: (payload) => wrapHtml(paragraphsHtml(ACCOUNT_ON_HOLD_PARAGRAPHS) + linkLine(payload.siteUrl).html),
     },
     partner_email_verification: {
         subject: () => "Verify your new email address",

@@ -3,6 +3,7 @@
  * Used by POST /api/cron/cleanup-expired-spotlights — keep payload aligned with functions/index.js.
  */
 import admin from "firebase-admin";
+import { isInPaymentGrace } from "./paymentRecovery.js";
 
 export async function cleanupExpiredSpotlights() {
     const db = admin.firestore();
@@ -88,6 +89,7 @@ export async function cleanupExpiredSpotlights() {
             .get();
         for (const fDoc of featSnap.docs) {
             const data = fDoc.data() || {};
+            if (isInPaymentGrace(data)) continue;
             const accessEnd = data.accessThrough ? (typeof data.accessThrough.toDate === "function" ? data.accessThrough.toDate() : new Date(data.accessThrough)) : null;
             if (accessEnd && accessEnd.getTime() <= Date.now()) {
                 await fDoc.ref.set({

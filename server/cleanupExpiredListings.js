@@ -3,6 +3,7 @@
  * Used by POST /api/cron/cleanup-expired-listings.
  */
 import admin from "firebase-admin";
+import { isInPaymentGrace } from "./paymentRecovery.js";
 
 function toDateValue(value) {
     if (!value) return null;
@@ -32,9 +33,9 @@ function isFirestorePlanBillingLive(plan) {
     if (plan?.endedForNonpayment) return false;
 
     const stripeStatus = String(plan?.stripeSubscriptionStatus || "").toLowerCase();
-    if (["past_due", "unpaid", "canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) {
-        return false;
-    }
+    if (["canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) return false;
+    if (isInPaymentGrace(plan)) return true;
+    if (["past_due", "unpaid"].includes(stripeStatus)) return false;
 
     const end = toDateValue(plan?.billingPeriodEnd) || toDateValue(plan?.cancelAt);
     if (end && end.getTime() < Date.now()) return false;
@@ -80,7 +81,7 @@ async function resolveListingDocRef(db, partnerId, collectionName, listingId) {
 }
 
 const STRIPE_LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
-// past_due and unpaid are still open. invoice.payment_failed is what ends them.
+// past_due and unpaid are still open. paymentRecovery.js ends them after 7 days.
 const STRIPE_OPEN_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
 
 async function stripeSubscriptionStillLive(stripe, subscriptionId) {

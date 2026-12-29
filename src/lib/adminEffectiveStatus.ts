@@ -1,6 +1,7 @@
 /**
  * Shared status calculation helpers for admin tables and modals.
  */
+import { isInPaymentGrace } from "./partnerListingPublic";
 
 export function parseTimestampMs(val: any): number | null {
   if (!val) return null;
@@ -59,6 +60,7 @@ export function getEffectiveListingStatus(listing: any, insight?: any): string {
 
   // 1b. Failed Payment (charge did not go through, including expired card)
   const isPaymentFailed =
+    isInPaymentGrace(plan) ||
     ["past_due", "unpaid"].includes(stripeStatus) ||
     Boolean(plan?.endedForNonpayment) ||
     Boolean(listing.endedForNonpayment) ||
@@ -216,6 +218,7 @@ export function getEffectiveFeatureStatus(feature?: any, listing?: any): string 
   }
 
   const isPaymentFailed =
+    isInPaymentGrace(feature) ||
     ["past_due", "unpaid"].includes(stripeStatus) ||
     Boolean(feature?.endedForNonpayment) ||
     feature?.paymentStatus === "failed" ||

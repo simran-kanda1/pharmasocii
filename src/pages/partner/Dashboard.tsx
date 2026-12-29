@@ -23,7 +23,7 @@ import { normalizeServiceCountriesToArray } from "@/lib/utils";
 import { uploadJobDescriptionPdf, uploadEventAgendaPdf, validateJobDescriptionPdf } from "@/lib/jobDescriptionUpload";
 import { uploadCompanyLogo, validateCompanyLogo } from "@/lib/companyLogoUpload";
 import { getFriendlyErrorMessage } from "@/lib/errorHandler";
-import { isSpotlightAccessEnded, isSpotlightRenewalPending } from "@/lib/partnerListingPublic";
+import { isInPaymentGrace, isSpotlightAccessEnded, isSpotlightRenewalPending } from "@/lib/partnerListingPublic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
     LayoutDashboard, User, KeyRound, Receipt, LogOut, Download, FileSpreadsheet, FileText, Info,
@@ -31,7 +31,7 @@ import {
     PlusCircle, Save, CheckCircle2,
     Clock, ChevronDown, ChevronRight, UploadCloud, Eye, EyeOff,
     CreditCard, Star, Crown, Check, X, Calendar,
-    Edit3, Globe, Tag, Search, Trash2, Menu
+    Edit3, Globe, Tag, Search, Trash2, Menu, AlertTriangle
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -475,9 +475,9 @@ const isPlanBillingLive = (plan: any): boolean => {
     if (plan?.endedForNonpayment) return false;
 
     const stripeStatus = String(plan?.stripeSubscriptionStatus || "").toLowerCase();
-    if (["past_due", "unpaid", "canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) {
-        return false;
-    }
+    if (["canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) return false;
+    if (isInPaymentGrace(plan)) return true;
+    if (["past_due", "unpaid"].includes(stripeStatus)) return false;
 
     // A stored period end behind wall clock is a test clock or a missed renewal
     // webhook. Stripe status active means the partner did not cancel.
@@ -495,6 +495,18 @@ const isPlanBillingLive = (plan: any): boolean => {
     }
 
     return true;
+};
+
+/** POST to the billing server as the logged-in partner. Throws a message that can be shown. */
+const postWithLogin = async (path: string): Promise<any> => {
+    const resp = await authedFetch(`${API_BASE_URL}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+    }).catch(() => null);
+    const data = await resp?.json().catch(() => null);
+    if (!resp?.ok) throw new Error(data?.error || "Billing is not reachable right now. Please try again.");
+    return data;
 };
 
 /** Cancelled or lapsed plans — no edits, upgrades, or new add-ons. */
@@ -713,6 +725,7 @@ export default function Dashboard() {
     } | null>(null);
     const [actionProcessing, setActionProcessing] = useState(false);
     const [cancelModalError, setCancelModalError] = useState("");
+    const [billingNotice, setBillingNotice] = useState<{ tone: "info" | "success" | "error"; text: string } | null>(null);
 
     const { config: livePlansConfig } = usePlansConfig();
     const { config: liveFeaturedPlansConfig } = useFeaturedPlansConfig();
@@ -1034,6 +1047,20 @@ export default function Dashboard() {
                         body: JSON.stringify({ partnerId: user.uid, processInvoices: true }),
                     }).catch((err) => console.warn("Partner billing sync:", err?.message || err));
 
+                    // Back from Stripe's billing page: use the new card and pay anything overdue.
+                    if (new URLSearchParams(window.location.search).get("billing") === "updated") {
+                        window.history.replaceState({}, document.title, "/partner/dashboard");
+                        setBillingNotice({ tone: "info", text: "Checking your payment..." });
+                        try {
+                            const result = await postWithLogin("/api/billing-updated");
+                            if (result.error) setBillingNotice({ tone: "error", text: result.error });
+                            else if (result.paid > 0) setBillingNotice({ tone: "success", text: "Payment received. Your plan is active and your renewal date has not changed." });
+                            else setBillingNotice(null);
+                        } catch (err: any) {
+                            setBillingNotice({ tone: "error", text: err.message });
+                        }
+                    }
+
                     const [fName, ...lNames] = (data.primaryName || "").trim().split(/\s+/);
                     const resolvedAltName =
                         data.secondaryName ||
@@ -1285,6 +1312,27 @@ export default function Dashboard() {
             setActionProcessing(false);
         }
     };
+
+    /** Open Stripe's billing page, where the card is entered. */
+    const handleUpdatePaymentMethod = async () => {
+        setActionProcessing(true);
+        try {
+            const { url } = await postWithLogin("/api/billing-page");
+            window.location.href = url;
+        } catch (err: any) {
+            setBillingNotice({ tone: "error", text: err.message });
+            setActionProcessing(false);
+        }
+    };
+
+    /** Buy the same plan again for a listing that is on hold. A new billing period starts today. */
+    const handleReactivatePlan = (plan: any) =>
+        handleResumePendingPayment({
+            id: plan.listingId,
+            planId: plan.planId,
+            selectedGroup: inferPlanGroup(plan),
+            __col: plan.collectionName,
+        });
 
     const handleResumePendingPayment = async (offering: any) => {
         if (!auth.currentUser) return;
@@ -2183,8 +2231,9 @@ export default function Dashboard() {
                     throw new Error("The feature add-on could not be cancelled. Nothing was changed. Please try again or contact support.");
                 }
 
-                const successText =
-                    cancelScope === "feature"
+                const successText = payload?.endedNow
+                    ? "Your plan has ended and the overdue payment will not be charged."
+                    : cancelScope === "feature"
                         ? "Feature add-on scheduled to end at the close of your paid period. It will not renew."
                         : "Your plan and any linked feature are scheduled to end at the close of your billing period.";
                 setPendingUpgradePlanId(null);
@@ -2344,6 +2393,19 @@ export default function Dashboard() {
         return a.cancelAtPeriodEnd ? 1 : -1;
     });
     const expiredPlans = plansForCards.filter((p) => !isPlanBillingLive(p) && (p.planId || p.planName));
+    const overduePlans = livePlans.filter(isInPaymentGrace);
+    const overdueFeature = partnerFeatures.find(
+        (f: any) => f.source === "spotlight_addon" && f.active !== false && isInPaymentGrace(f),
+    );
+    const overdueUntil = [...overduePlans, ...(overdueFeature ? [overdueFeature] : [])]
+        .map((item: any) => toDateValue(item.paymentGraceUntil))
+        .filter((date): date is Date => Boolean(date))
+        .sort((a, b) => a.getTime() - b.getTime())[0];
+    // Once the listing has been bought again it is no longer on hold.
+    const onHoldPlans = expiredPlans.filter(
+        (p) => p.endedForNonpayment && p.paymentOnHoldAt && p.listingId
+            && !livePlans.some((live) => live.listingId === p.listingId),
+    );
 
     const isApproved = partnerData.partnerStatus !== "Disabled";
     const displayName = partnerData.primaryName || "Partner";
@@ -2724,6 +2786,8 @@ export default function Dashboard() {
                 effectiveSpotlightTier > 0 &&
                 !spotlightCancelPending;
             const isEnding = Boolean(plan.cancelAtPeriodEnd) && !isPast;
+            const paymentOverdue = !isPast && isInPaymentGrace(plan);
+            const isOnHold = isPast && onHoldPlans.some((held) => held.id === plan.id);
 
             const rawListingAddon = getSpotlightAddonTierId(linkedListing);
             const listingDocId = plan.listingId || linkedListing?.id;
@@ -2804,9 +2868,9 @@ export default function Dashboard() {
                 hadLinkedFeature && sameCalendarDay(displayFeatureEndsOn, renewalDate) && (isEnding || isPast),
             );
             const planActionsLocked = isPast || arePlanActionsLocked(plan, linkedListing);
-            const featureActionsLocked = isPast || areFeatureActionsLocked(plan, linkedListing);
+            const featureActionsLocked = isPast || paymentOverdue || areFeatureActionsLocked(plan, linkedListing);
             const canListingPlanUpgradeAction =
-                !isPast && getAvailablePlanUpgradeIds(plan.planId, plan.collectionName).length > 0 && !planActionsLocked;
+                !isPast && getAvailablePlanUpgradeIds(plan.planId, plan.collectionName).length > 0 && !planActionsLocked && !paymentOverdue;
             const isAdminCreated = Boolean(
                 partnerData?.createdByAdmin ||
                 (linkedListing as any)?.createdByAdmin ||
@@ -2836,7 +2900,12 @@ export default function Dashboard() {
                                 {listingName && planSummaryParts.length > 0 && (
                                     <p className="text-sm text-muted-foreground mb-1">{planSummaryParts.join(" · ")}</p>
                                 )}
-                                {!isPast && !isEnding && !isAdminCreated && periodEnd && periodEnd.getTime() < Date.now() && (
+                                {paymentOverdue && (
+                                    <p className="text-sm mt-1 mb-1 text-destructive">
+                                        Payment did not go through. This listing stays up until {toDateValue(plan.paymentGraceUntil)?.toLocaleDateString()}.
+                                    </p>
+                                )}
+                                {!isPast && !isEnding && !isAdminCreated && !paymentOverdue && periodEnd && periodEnd.getTime() < Date.now() && (
                                     <p className="text-xs mt-1 mb-1 text-muted-foreground">
                                         Renewal is processing. These dates update when billing confirms the next period. This plan was not cancelled.
                                     </p>
@@ -2989,6 +3058,11 @@ export default function Dashboard() {
                                     </div>
                                 )}
                             </div>
+                            {isOnHold && (
+                                <Button size="sm" disabled={actionProcessing} onClick={() => handleReactivatePlan(plan)}>
+                                    Reactivate
+                                </Button>
+                            )}
                             {!isPast && !isAdminCreated && (
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                 {linkedListing && (
@@ -3022,6 +3096,8 @@ export default function Dashboard() {
                                     title={
                                         planActionsLocked
                                             ? "Upgrades are unavailable while this plan is scheduled to end."
+                                            : paymentOverdue
+                                                ? "Update your payment method before upgrading."
                                             : !canListingPlanUpgradeAction
                                                 ? "No higher plan available."
                                                 : undefined
@@ -3177,6 +3253,49 @@ export default function Dashboard() {
                     </div>
                 )}
 
+                {(overduePlans.length > 0 || overdueFeature) && (
+                    <div role="alert" className="bg-destructive/10 border border-destructive/30 p-4 sm:p-6 rounded-xl flex flex-col sm:flex-row sm:items-center gap-4">
+                        <AlertTriangle className="w-8 h-8 text-destructive shrink-0" />
+                        <div className="flex-1">
+                            <h3 className="text-xl font-bold text-destructive">Payment did not process</h3>
+                            <p className="text-foreground/80 mt-1">
+                                {overduePlans.length > 0
+                                    ? `Update your payment method by ${overdueUntil?.toLocaleDateString()} to keep your listing up.`
+                                    : `Update your payment method by ${overdueUntil?.toLocaleDateString()} to keep your feature add-on. Your listing is not affected.`}
+                            </p>
+                        </div>
+                        <Button onClick={handleUpdatePaymentMethod} disabled={actionProcessing}>Update payment method</Button>
+                    </div>
+                )}
+
+                {onHoldPlans.length > 0 && (
+                    <div role="alert" className="bg-destructive/10 border border-destructive/30 p-4 sm:p-6 rounded-xl flex flex-col sm:flex-row sm:items-center gap-4">
+                        <AlertTriangle className="w-8 h-8 text-destructive shrink-0" />
+                        <div className="flex-1">
+                            <h3 className="text-xl font-bold text-destructive">Account on hold</h3>
+                            <p className="text-foreground/80 mt-1">
+                                {onHoldPlans.length === 1 ? "Your listing is" : `${onHoldPlans.length} listings are`} hidden because a payment was not received. Reactivate to start a new billing period today. The missed payment is not charged.
+                            </p>
+                        </div>
+                        {onHoldPlans.length === 1 && (
+                            <Button onClick={() => handleReactivatePlan(onHoldPlans[0])} disabled={actionProcessing}>Reactivate</Button>
+                        )}
+                    </div>
+                )}
+
+                {billingNotice && (
+                    <p
+                        role="status"
+                        className={`rounded-xl border p-4 text-sm ${
+                            billingNotice.tone === "error"
+                                ? "border-destructive/30 bg-destructive/10 text-destructive"
+                                : "border-primary/30 bg-primary/10 text-foreground"
+                        }`}
+                    >
+                        {billingNotice.text}
+                    </p>
+                )}
+
                 {isApproved && (
                     <div className="bg-primary/10 border border-primary/30 p-6 rounded-xl flex items-center gap-4 relative overflow-hidden">
                         <CheckCircle2 className="w-8 h-8 text-primary shrink-0 relative z-10" />
@@ -3272,9 +3391,16 @@ export default function Dashboard() {
                         )}
                         <Card className="bg-foreground/5 border-foreground/10 backdrop-blur-md shadow-xl">
                             <CardHeader className="pb-4 border-b border-foreground/10">
-                                <CardTitle className="text-xl flex items-center gap-2">
-                                    <CreditCard className="w-5 h-5 text-primary" /> Plans &amp; Billing
-                                </CardTitle>
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <CardTitle className="text-xl flex items-center gap-2">
+                                        <CreditCard className="w-5 h-5 text-primary" /> Plans &amp; Billing
+                                    </CardTitle>
+                                    {partnerData.stripeCustomerId && (
+                                        <Button variant="outline" size="sm" onClick={handleUpdatePaymentMethod} disabled={actionProcessing}>
+                                            Update payment method
+                                        </Button>
+                                    )}
+                                </div>
                             </CardHeader>
                             <CardContent className="pt-6 space-y-10">
                                 {livePlansSorted.length > 0 && (
@@ -5431,7 +5557,9 @@ function CancelPlanModal({
 
                     <div className="bg-foreground/5 border border-foreground/10 rounded-lg p-4">
                         <p className="text-sm text-foreground">
-                            {isFeatureCancel ? (
+                            {!isFeatureCancel && isInPaymentGrace(plan) ? (
+                                <>Your last payment did not go through, so this plan ends now. You will not be charged for it.</>
+                            ) : isFeatureCancel ? (
                                 <>Your feature stays active until the end of the paid period, after that it won&apos;t renew.</>
                             ) : hasPurchasedFeatureAddon ? (
                                 <>Your plan stays active until the end of the paid period. Any associated feature also ends and will not renew.</>

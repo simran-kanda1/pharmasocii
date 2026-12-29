@@ -28,6 +28,7 @@ import type {
 } from "@/lib/defaultDirectoryCategories";
 import { REGION_COUNTRY_MAP, SERVICE_COUNTRIES, SERVICE_REGIONS } from "@/constants/regions";
 import { getFriendlyErrorMessage } from "@/lib/errorHandler";
+import { isInPaymentGrace } from "@/lib/partnerListingPublic";
 import { usePlansConfig } from "@/hooks/usePlansConfig";
 
 // ─── Group config ───
@@ -91,6 +92,7 @@ const getPlanPeriodEndDate = (plan: any): Date | null =>
 
 const isPlanBillingLive = (plan: any): boolean => {
     if (plan?.active === false) return false;
+    if (isInPaymentGrace(plan)) return true;
     const end = getPlanPeriodEndDate(plan);
     if (end && end.getTime() < Date.now()) return false;
     return true;

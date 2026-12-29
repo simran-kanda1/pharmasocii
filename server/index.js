@@ -7,6 +7,15 @@ import { fileURLToPath } from "url";
 import admin from "firebase-admin";
 import { cleanupExpiredSpotlights } from "./cleanupExpiredSpotlights.js";
 import { cleanupExpiredListings } from "./cleanupExpiredListings.js";
+import { createPaymentRecovery, isInPaymentGrace } from "./paymentRecovery.js";
+import {
+    checkoutTaxFields,
+    createCheckoutSession,
+    getTaxStatus,
+    invoiceTaxFields,
+    taxedPrice,
+} from "./checkoutSettings.js";
+import { syncCustomerDetails } from "./stripeCustomerDetails.js";
 
 //Load .env if present
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -112,8 +121,11 @@ async function getOrCreatePartnerStripeTestCustomer(partnerId, partnerEmail) {
     if (customerId) {
         try {
             const customer = await stripe.customers.retrieve(customerId);
-            if (customer.deleted) {
+            const owner = customer.metadata?.partnerId;
+            if (customer.deleted || (owner && owner !== partnerId)) {
+                // Partners can edit their own profile record, so never trust an ID that belongs to someone else.
                 customerId = null;
+                if (owner && owner !== partnerId) testClockId = null;
             } else if (customer.test_clock) {
                 const customerClock =
                     typeof customer.test_clock === "string"
@@ -172,26 +184,23 @@ async function applyTestCheckoutCustomer(sessionParams, partnerId, partnerEmail)
     const { customerId } = await getOrCreatePartnerStripeTestCustomer(partnerId, partnerEmail);
     delete sessionParams.customer_email;
     sessionParams.customer = customerId;
-    // Required when tax_id_collection is enabled for an existing Stripe customer.
-    sessionParams.customer_update = {
-        ...(sessionParams.customer_update || {}),
-        name: "auto",
-        address: "auto",
-    };
+    await pushPartnerDetailsToStripe(partnerId, customerId);
     return sessionParams;
 }
 
-/** Apply tax ID collection; when an existing customer is used, Stripe requires customer_update.name=auto. */
-function applyTaxIdCollection(sessionParams) {
-    sessionParams.tax_id_collection = { enabled: true };
-    if (sessionParams.customer) {
-        sessionParams.customer_update = {
-            ...(sessionParams.customer_update || {}),
-            name: "auto",
-            address: "auto",
-        };
+/** Copy the partner profile onto their Stripe customer. Never blocks a checkout or payment. */
+async function pushPartnerDetailsToStripe(partnerId, customerId = null) {
+    try {
+        const snap = await db.collection("partnersCollection").doc(partnerId).get();
+        if (!snap.exists) return { synced: false, reason: "no_partner" };
+        const partner = snap.data() || {};
+        const id = customerId || toStripeCustomerId(partner.stripeCustomerId);
+        if (!id) return { synced: false, reason: "no_customer" };
+        return await syncCustomerDetails({ stripe, customerId: id, partnerId, partner });
+    } catch (err) {
+        console.warn(`   ⚠ Could not update Stripe customer details for ${partnerId}:`, err?.message || err);
+        return { synced: false, reason: "error" };
     }
-    return sessionParams;
 }
 
 async function resolvePartnerTestClockIdFromData(data = {}, customerId = null) {
@@ -739,11 +748,42 @@ async function processPartnerPaidSubscriptionInvoices(partnerId) {
     let processed = 0;
     let inserted = 0;
     let alreadyPresent = 0;
+    let failedRenewals = 0;
     const invoiceIds = [];
     const errors = [];
     for (const subId of subIds) {
         try {
             const invoices = await stripe.invoices.list({ subscription: subId, limit: 24 });
+            // Stripe sends no webhooks to this server in the sandbox, so a declined renewal
+            // has to be picked up here or the listing waits on a renewal that never comes.
+            const failedRenewal = invoices.data.find((inv) =>
+                inv.status === "open" &&
+                inv.billing_reason === "subscription_cycle" &&
+                Number(inv.attempt_count || 0) >= 1,
+            );
+            if (failedRenewal) {
+                const sub = await stripe.subscriptions.retrieve(subId).catch(() => null);
+                if (["past_due", "unpaid"].includes(String(sub?.status || "").toLowerCase())) {
+                    const recovery = await paymentRecovery.start(failedRenewal);
+                    if (recovery.created) await logAudit({
+                        partnerId,
+                        action: "PAYMENT_FAILED",
+                        details: "N/A",
+                        category: "billing",
+                        performedBy: "stripe",
+                        metadata: {
+                            invoiceId: failedRenewal.id,
+                            amountDue: (failedRenewal.amount_due || 0) / 100,
+                            subscriptionId: subId,
+                            billingReason: failedRenewal.billing_reason,
+                            paymentStatus: "Payment Failed",
+                        },
+                    });
+                    failedRenewals += 1;
+                    continue;
+                }
+            }
+            await paymentRecovery.refresh(subId);
             for (const invoice of invoices.data) {
                 if (invoice.status !== "paid") continue;
                 if (invoice.billing_reason !== "subscription_cycle") continue;
@@ -762,7 +802,7 @@ async function processPartnerPaidSubscriptionInvoices(partnerId) {
             errors.push({ subscriptionId: subId, error: message });
         }
     }
-    return { processed, inserted, alreadyPresent, invoiceIds, errors };
+    return { processed, inserted, alreadyPresent, failedRenewals, invoiceIds, errors };
 }
 
 // ─── Firebase Admin ───
@@ -935,8 +975,10 @@ async function persistPendingUpgradeEventDatesOnListing(listingRef, newPlanId, p
 }
 
 function getInvoiceSubscriptionId(invoice) {
-    if (!invoice?.subscription) return null;
-    return typeof invoice.subscription === "string" ? invoice.subscription : invoice.subscription.id || null;
+    // Newer Stripe API versions moved this under "parent".
+    const subscription = invoice?.subscription || invoice?.parent?.subscription_details?.subscription;
+    if (!subscription) return null;
+    return typeof subscription === "string" ? subscription : subscription.id || null;
 }
 
 function getInvoiceCustomerId(invoice) {
@@ -1398,7 +1440,10 @@ async function clearFailedSpotlightAccess(subscriptionId, subscription = null) {
     }
 }
 
-/** Failed renewal: hide the listing now, and cancel in Stripe so retries cannot restore it. */
+/**
+ * Hide the listing and cancel in Stripe so retries cannot restore it.
+ * Runs at the end of the 7-day grace period, see paymentRecovery.js.
+ */
 async function endFailedRenewalAccess(subscriptionId, invoice = null) {
     const subId = toStripeSubscriptionId(subscriptionId);
     if (!subId) return { ended: false };
@@ -1877,6 +1922,7 @@ async function createUpgradeTransactionIfMissing({
     await db.collection("transactionsCollection").add({
         partnerId: partnerKey,
         amount: (session.amount_total || 0) / 100,
+        ...checkoutTaxFields(session),
         currency: session.currency || "usd",
         status: "succeeded",
         type: "listing",
@@ -2083,6 +2129,59 @@ async function notifyPartnerAfterPaidChange({
         return { queued: false, reason: "error", error: err?.message || String(err) };
     }
 }
+
+/** Record a failed renewal once, for failures the webhook did not report. */
+async function ensureFailedInvoiceTransaction(invoice, { partnerId = null, subscriptionId = null } = {}) {
+    const txns = db.collection("transactionsCollection");
+    const existing = await txns.where("invoiceId", "==", invoice.id).limit(1).get();
+    if (!existing.empty || !partnerId) return { created: false };
+    const partnerRef = db.collection("partnersCollection").doc(partnerId);
+    const find = async (col) => (await partnerRef.collection(col).where("stripeSubscriptionId", "==", subscriptionId).limit(1).get()).docs[0]?.data();
+    const plan = await find("planCollection");
+    const feature = plan ? null : await find("featuresCollection");
+    const ctx = plan || feature || {};
+    const listingRef = ctx.listingId && ctx.collectionName ? await resolveListingDocRef(partnerId, ctx.collectionName, ctx.listingId) : null;
+    const detail = (listingRef && (await listingRef.get()).data()) || (await partnerRef.get()).data() || {};
+    await txns.add({
+        partnerId,
+        amount: (invoice.amount_due || 0) / 100,
+        ...invoiceTaxFields(invoice),
+        currency: invoice.currency || "usd",
+        status: "incomplete_payment",
+        type: feature?.featureId ? "feature" : "listing",
+        planId: plan?.planId || null,
+        featureId: feature?.featureId || null,
+        group: ctx.group || null,
+        listingId: ctx.listingId || null,
+        collectionName: ctx.collectionName || null,
+        listingTitle: detail.eventName || detail.jobTitle || detail.title || detail.businessName || null,
+        businessName: detail.businessName || "",
+        customerEmail: invoice.customer_email || detail.primaryEmail || "",
+        eventType: "renewal",
+        billingReason: invoice.billing_reason || null,
+        invoiceId: invoice.id,
+        stripeInvoiceId: invoice.id,
+        stripeSubscriptionId: subscriptionId,
+        stripeCustomerId: getInvoiceCustomerId(invoice) || null,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { created: true };
+}
+
+const paymentRecovery = createPaymentRecovery({
+    db,
+    admin,
+    stripe,
+    isTest: STRIPE_IS_TEST,
+    getInvoiceSubscriptionId,
+    isSpotlightSubscription: isKnownSpotlightAddonSubscriptionId,
+    partnerIdFromRef: partnerIdFromPartnersPlanRef,
+    applyListingPatchEverywhere,
+    processSubscriptionInvoicePaid,
+    ensureFailedInvoiceTransaction,
+    endFailedRenewalAccess,
+    logAudit,
+});
 
 const app = express();
 // Only our own front-ends may call the API from a browser.
@@ -2399,6 +2498,7 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                     await db.collection("transactionsCollection").add({
                         partnerId,
                         amount: (session.amount_total || 0) / 100,
+                        ...checkoutTaxFields(session),
                         currency: session.currency || "usd",
                         status: "succeeded",
                         type: "feature",
@@ -2619,8 +2719,7 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 sessionId: session.id,
                 customerEmail: session.customer_details?.email || "",
-                subtotal: (session.amount_subtotal || session.amount_total || 0) / 100,
-                taxAmount: (session.total_details?.amount_tax || 0) / 100,
+                ...checkoutTaxFields(session),
                 taxId: session.customer_details?.tax_ids?.[0]?.value || session.metadata?.taxId || detailSource?.VAT_ABN_EIN_businessId || null,
                 // Include listing details for richer transaction display
                 selectedCategories: detailSource?.selectedCategories || [],
@@ -2690,7 +2789,7 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
             console.log(`🔄 Subscription updated: ${subscription.id} (status: ${subscription.status})`);
             // Do not cancel on past_due here. Test clocks and Stripe retries flip to past_due
             // before a renewal invoice is paid. Sync leaves that state alone. A real failed
-            // charge still ends access via invoice.payment_failed.
+            // charge starts the 7-day grace period in paymentRecovery.js.
             if (isSpotlightAddonSubscription(subscription) || await isKnownSpotlightAddonSubscriptionId(subscription.id, subscription)) {
                 console.log(`   ℹ Spotlight add-on subscription updated: ${subscription.id}`);
                 if (["active", "trialing"].includes(updatedStatus)) {
@@ -2814,7 +2913,12 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                 }
             }
 
-            const partners = await db.collection("partnersCollection").get();
+            // Checking every partner takes longer than Stripe waits for a reply, so use the owner when known.
+            const deletedOwnerId = String(subscription.metadata?.partnerId || "").trim();
+            const ownerSnap = deletedOwnerId ? await db.collection("partnersCollection").doc(deletedOwnerId).get() : null;
+            const partners = ownerSnap?.exists
+                ? { docs: [ownerSnap] }
+                : await db.collection("partnersCollection").get();
             for (const pDoc of partners.docs) {
                 const embeddedCols = ["businessOfferingsCollection", "consultingServicesCollection", "consultingCollection", "eventsCollection", "jobsCollection"];
                 for (const col of embeddedCols) {
@@ -2890,6 +2994,8 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
             break;
         }
 
+        // Stripe could not work out tax from the customer's address, so nothing was charged.
+        case "invoice.finalization_failed":
         case "invoice.payment_failed": {
             const invoice = event.data.object;
             const customerId = getInvoiceCustomerId(invoice);
@@ -2982,6 +3088,7 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                     await db.collection("transactionsCollection").add({
                         partnerId: primaryPartnerId,
                         amount: (invoice.amount_due || 0) / 100,
+                        ...invoiceTaxFields(invoice),
                         currency: invoice.currency || "usd",
                         status: "incomplete_payment",
                         type: failedSubContext.featureId ? "feature" : "listing",
@@ -3006,19 +3113,6 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
                 console.warn("invoice.payment_failed transaction write:", failedTxnErr?.message || failedTxnErr);
             }
 
-            // Renewal only. The first checkout invoice can still be retried inside Checkout.
-            // Stripe retries a failed renewal (Smart Retries / dunning settings). Only end access once
-            // Stripe has no further attempt scheduled; one declined card shouldn't kill a paid plan.
-            if (subscriptionId && invoice.billing_reason === "subscription_cycle" && invoice.next_payment_attempt) {
-                console.log(`   ↻ Renewal failed (attempt ${invoice.attempt_count || 1}); Stripe retries at ${new Date(invoice.next_payment_attempt * 1000).toISOString()}. Access kept for now.`);
-            }
-            if (subscriptionId && invoice.billing_reason === "subscription_cycle" && !invoice.next_payment_attempt) {
-                try {
-                    await endFailedRenewalAccess(subscriptionId, invoice);
-                } catch (failedRenewalErr) {
-                    console.error("endFailedRenewalAccess:", failedRenewalErr?.message || failedRenewalErr);
-                }
-            }
             break;
         }
 
@@ -3087,6 +3181,21 @@ app.post("/api/webhook", express.raw({ type: "application/json" }), async (req, 
 
         default:
             console.log(`Unhandled event type ${event.type}`);
+    }
+
+    try {
+        await paymentRecovery.handleWebhookEvent(event);
+        if (event.type === "checkout.session.completed") {
+            // Checkout saves the name typed there, so put the business name back.
+            const session = event.data.object;
+            const partnerId = String(session.metadata?.partnerId || session.client_reference_id || "").trim();
+            const customerId = toStripeCustomerId(session.customer);
+            if (partnerId && customerId) await pushPartnerDetailsToStripe(partnerId, customerId);
+        }
+    } catch (err) {
+        // Stripe sends the event again after an error response.
+        console.error(`payment recovery (${event.type}):`, err?.message || err);
+        return res.status(500).json({ error: "Payment recovery failed" });
     }
 
     res.json({ received: true });
@@ -4784,6 +4893,7 @@ async function tryProcessSpotlightAddonInvoicePaid({
         await existingDoc.ref.set({
             status: "succeeded",
             amount: (invoice.amount_paid || invoice.amount_due || 0) / 100,
+            ...invoiceTaxFields(invoice),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
         console.log(`   ✓ Updated incomplete transaction to succeeded for invoice ${invoice.id}`);
@@ -4813,6 +4923,7 @@ async function tryProcessSpotlightAddonInvoicePaid({
     const renewalTransaction = {
         partnerId: primaryPartnerId || null,
         amount: (invoice.amount_paid || invoice.amount_due || 0) / 100,
+        ...invoiceTaxFields(invoice),
         currency: invoice.currency || "usd",
         status: "succeeded",
         type: "feature",
@@ -4863,7 +4974,7 @@ async function tryProcessSpotlightAddonInvoicePaid({
 }
 
 const STRIPE_LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
-// past_due and unpaid are a renewal still being charged. invoice.payment_failed ends access.
+// past_due and unpaid are a renewal still being charged. paymentRecovery.js ends access after 7 days.
 const STRIPE_ENDED_SUBSCRIPTION_STATUSES = new Set(["canceled", "incomplete_expired"]);
 
 function isStripeSubscriptionBillingLive(status) {
@@ -4959,8 +5070,8 @@ async function syncPlansAndListingsFromStripeSubscription(subscriptionInput, opt
     const isLive = isStripeSubscriptionBillingLive(status);
     const isEnded = STRIPE_ENDED_SUBSCRIPTION_STATUSES.has(status);
     // Test clocks and Stripe retries sit on past_due until the renewal charge finishes.
-    // Canceling here took down listings whose payment then completed. A failed charge
-    // still ends access in invoice.payment_failed.
+    // Canceling here took down listings whose payment then completed. paymentRecovery.js
+    // ends access when the 7-day grace period runs out.
     if (["past_due", "unpaid"].includes(status)) {
         return {
             updatedPlans: 0,
@@ -5312,6 +5423,7 @@ async function ensureCheckoutTransaction(session, partnerId) {
     await db.collection("transactionsCollection").add({
         partnerId,
         amount: (session.amount_total || 0) / 100,
+        ...checkoutTaxFields(session),
         currency: session.currency || "usd",
         status: "succeeded",
         type: meta.featureId ? "feature" : "listing",
@@ -5866,6 +5978,7 @@ async function processSubscriptionInvoicePaid(invoice, options = {}) {
         await existingDoc.ref.set({
             status: "succeeded",
             amount: (invoice.amount_paid || invoice.amount_due || 0) / 100,
+            ...invoiceTaxFields(invoice),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
         console.log(`   ✓ Updated incomplete transaction to succeeded for invoice ${invoice.id}`);
@@ -5893,6 +6006,7 @@ async function processSubscriptionInvoicePaid(invoice, options = {}) {
     const renewalTransaction = {
         partnerId: primaryPlanContext?.partnerId || null,
         amount: (invoice.amount_paid || invoice.amount_due || 0) / 100,
+        ...invoiceTaxFields(invoice),
         currency: invoice.currency || "usd",
         status: "succeeded",
         type: "listing",
@@ -6126,16 +6240,19 @@ async function finalizeJobListingPlanUpgradeWrites({
 
 const isFirestorePlanBillingLive = (plan) => {
     const stripeStatus = String(plan?.stripeSubscriptionStatus || "").toLowerCase();
-    if (["past_due", "unpaid", "canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) {
-        return false;
-    }
+    if (["canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) return false;
     if (plan?.endedForNonpayment) return false;
+    // A failed renewal keeps its listing for 7 days while the partner updates their card.
+    if (plan?.active !== false && isInPaymentGrace(plan)) return true;
+    if (["past_due", "unpaid"].includes(stripeStatus)) return false;
     if (["active", "trialing"].includes(stripeStatus)) return true;
     if (plan?.active === false) return false;
     const end = toDateValue(plan?.billingPeriodEnd) || toDateValue(plan?.cancelAt);
     if (end && end.getTime() < Date.now()) return false;
     return true;
 };
+
+const PAYMENT_DUE_MESSAGE = "Your last payment did not go through. Update your payment method before changing this plan.";
 
 const isFirestorePlanLockedForChanges = (plan) => {
     if (!plan) return true;
@@ -6395,9 +6512,8 @@ app.post("/api/create-checkout-session", async (req, res) => {
         }
 
         await applyTestCheckoutCustomer(sessionParams, partnerId, partnerEmail);
-        applyTaxIdCollection(sessionParams);
 
-        const session = await stripe.checkout.sessions.create(sessionParams);
+        const session = await createCheckoutSession(stripe, sessionParams);
 
         console.log(`✓ Checkout session created: ${session.id} for plan ${planId}`);
         res.json({ url: session.url, sessionId: session.id });
@@ -6477,6 +6593,9 @@ app.post("/api/create-feature-checkout", async (req, res) => {
             return res.status(400).json({ error: "No active paid plan found for this listing." });
         }
         const livePlanData = livePlanDoc.data() || {};
+        if (isInPaymentGrace(livePlanData)) {
+            return res.status(409).json({ error: PAYMENT_DUE_MESSAGE });
+        }
         if (isFirestorePlanLockedForChanges(livePlanData)) {
             return res.status(409).json({
                 error: "This plan is scheduled to end or is no longer active. Spotlight add-ons and upgrades are not available.",
@@ -6587,12 +6706,12 @@ app.post("/api/create-feature-checkout", async (req, res) => {
         }
 
         if (pricing.isUpgrade && pricing.unitAmount > 0) {
-            const newPrice = await stripe.prices.create({
+            const newPrice = await stripe.prices.create(taxedPrice({
                 currency: "usd",
                 unit_amount: feature.amount,
                 recurring: getStripeSubscriptionRecurring(feature.interval || "month"),
                 product_data: { name: `Pharma Socii — ${feature.name}` },
-            });
+            }));
 
             let stripeCustomerId = null;
             let resolvedItemId = existingItemId;
@@ -6654,8 +6773,7 @@ app.post("/api/create-feature-checkout", async (req, res) => {
                 client_reference_id: partnerId,
                 metadata: upgradeMetadata,
             };
-            applyTaxIdCollection(upgradeSessionParams);
-            const upgradeSession = await stripe.checkout.sessions.create(upgradeSessionParams);
+            const upgradeSession = await createCheckoutSession(stripe, upgradeSessionParams);
 
             console.log(
                 `✓ Feature upgrade checkout created: ${upgradeSession.id} (${pricing.unitAmount} cents, ${existingSubId ? "with sub" : "listing-only"})`
@@ -6664,12 +6782,12 @@ app.post("/api/create-feature-checkout", async (req, res) => {
         }
 
         if (pricing.isUpgrade && pricing.unitAmount <= 0) {
-            const newPrice = await stripe.prices.create({
+            const newPrice = await stripe.prices.create(taxedPrice({
                 currency: "usd",
                 unit_amount: feature.amount,
                 recurring: getStripeSubscriptionRecurring(feature.interval || "month"),
                 product_data: { name: `Pharma Socii — ${feature.name}` },
-            });
+            }));
             let zeroChargeItemId = existingItemId;
             if (existingSubId && !zeroChargeItemId) {
                 try {
@@ -6799,9 +6917,8 @@ app.post("/api/create-feature-checkout", async (req, res) => {
         };
 
         await applyTestCheckoutCustomer(featureSessionParams, partnerId, partnerEmail);
-        applyTaxIdCollection(featureSessionParams);
 
-        const session = await stripe.checkout.sessions.create(featureSessionParams);
+        const session = await createCheckoutSession(stripe, featureSessionParams);
 
         console.log(
             `✓ Feature subscription checkout created: ${session.id} for ${featureId}${pricing.isUpgrade ? ` (upgrade from ${pricing.previousFeatureId})` : ""}`
@@ -6814,14 +6931,156 @@ app.post("/api/create-feature-checkout", async (req, res) => {
 });
 
 // Health check
-app.get("/api/health", (_req, res) => {
+app.get("/api/health", async (_req, res) => {
+    const tax = await getTaxStatus(stripe).catch((err) => ({ enabled: false, status: "error", error: err?.message || String(err) }));
     res.json({
         status: "ok",
         stripe: "connected",
         testMode: STRIPE_IS_TEST,
         testBillingDays: STRIPE_IS_TEST ? STRIPE_TEST_BILLING_DAYS : null,
         testClocksEnabled: STRIPE_TEST_CLOCKS_ENABLED,
+        tax,
     });
+});
+
+/** Partner ID from a verified Firebase login, or null. Never taken from the request body. */
+async function verifiedPartnerId(req) {
+    return (await resolveAuthUser(req))?.uid || null;
+}
+
+let billingPageConfigId = null;
+
+/** Stripe billing page: card, billing details and invoices only. Cancelling stays in our dashboard. */
+async function getBillingPageConfig() {
+    if (billingPageConfigId) return billingPageConfigId;
+    const existing = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
+    const ours = existing.data.find((item) => item.metadata?.app === "pharmasocii");
+    const config = ours || await stripe.billingPortal.configurations.create({
+        metadata: { app: "pharmasocii" },
+        business_profile: { headline: "Pharma SocII billing" },
+        features: {
+            payment_method_update: { enabled: true },
+            customer_update: { enabled: true, allowed_updates: ["name", "email", "address", "phone", "tax_id"] },
+            invoice_history: { enabled: true },
+            subscription_cancel: { enabled: false },
+            subscription_update: { enabled: false },
+        },
+    });
+    billingPageConfigId = config.id;
+    return billingPageConfigId;
+}
+
+/** Stripe customers that belong to this partner, the one with a failed payment first. */
+async function partnerOwnedCustomerIds(partnerId) {
+    const partnerRef = db.collection("partnersCollection").doc(partnerId);
+    const [failing, partnerSnap, plans] = await Promise.all([
+        paymentRecovery.recordsForPartner(partnerId, "grace"),
+        partnerRef.get(),
+        partnerRef.collection("planCollection").where("active", "==", true).get(),
+    ]);
+    const candidates = [
+        ...failing.map((record) => record.customerId),
+        toStripeCustomerId(partnerSnap.data()?.stripeCustomerId),
+        ...plans.docs.map((doc) => toStripeCustomerId(doc.data()?.stripeCustomerId)),
+    ].filter(Boolean);
+    const owned = [];
+    for (const id of new Set(candidates)) {
+        try {
+            const customer = await stripe.customers.retrieve(id);
+            // These IDs are stored where a partner could edit them, so Stripe has the final say.
+            if (!customer.deleted && customer.metadata?.partnerId === partnerId) owned.push(id);
+        } catch (err) {
+            if (!stripeResourceMissing(err)) throw err;
+        }
+    }
+    return { owned, failing };
+}
+
+/**
+ * POST /api/billing-page
+ * Opens Stripe's billing page for the logged-in partner.
+ * Header: Authorization: Bearer <Firebase ID token>
+ */
+app.post("/api/billing-page", async (req, res) => {
+    try {
+        const partnerId = await verifiedPartnerId(req);
+        if (!partnerId) return res.status(401).json({ error: "Please log in again." });
+        const { owned, failing } = await partnerOwnedCustomerIds(partnerId);
+        if (!owned.length) {
+            return res.status(404).json({ error: "There is no billing account yet. It is created with your first purchase." });
+        }
+        const origin = CORS_ORIGINS.includes(req.headers.origin) ? req.headers.origin : "https://pharmasocii.com";
+        const returnUrl = `${origin}/partner/dashboard?billing=updated`;
+        // An address problem needs the full page. Otherwise go straight to the card form.
+        const addressProblem = failing.some((record) => record.reason === "billing_address");
+        const session = await stripe.billingPortal.sessions.create({
+            customer: owned[0],
+            configuration: await getBillingPageConfig(),
+            return_url: returnUrl,
+            ...(addressProblem ? {} : {
+                flow_data: {
+                    type: "payment_method_update",
+                    after_completion: { type: "redirect", redirect: { return_url: returnUrl } },
+                },
+            }),
+        });
+        return res.json({ url: session.url });
+    } catch (err) {
+        console.error("billing-page:", err?.message || err);
+        return res.status(500).json({ error: "The billing page could not be opened. Please try again." });
+    }
+});
+
+/**
+ * POST /api/billing-updated
+ * After the billing page: use the new card for every subscription and charge anything owed.
+ * Header: Authorization: Bearer <Firebase ID token>
+ */
+app.post("/api/billing-updated", async (req, res) => {
+    try {
+        const partnerId = await verifiedPartnerId(req);
+        if (!partnerId) return res.status(401).json({ error: "Please log in again." });
+        const { owned } = await partnerOwnedCustomerIds(partnerId);
+        for (const customer of owned) {
+            for await (const subscription of stripe.subscriptions.list({ customer, limit: 100 })) {
+                await paymentRecovery.useNewestCard(subscription);
+            }
+        }
+        return res.json({ ok: true, ...(await paymentRecovery.retryForPartner(partnerId)) });
+    } catch (err) {
+        console.error("billing-updated:", err?.message || err);
+        return res.status(500).json({ error: "Your payment could not be retried. Please try again." });
+    }
+});
+
+function hasCronSecret(req) {
+    const expected = process.env.CRON_SECRET;
+    return Boolean(expected && req.headers["x-cron-secret"] === expected);
+}
+
+/**
+ * POST /api/cron/process-payment-recovery
+ * Hourly: send due payment emails, close recovered payments, apply holds on day 7.
+ */
+app.post("/api/cron/process-payment-recovery", async (req, res) => {
+    if (!hasCronSecret(req)) return res.status(401).json({ error: "Unauthorized" });
+    try {
+        return res.json({ ok: true, ...(await paymentRecovery.runDue()) });
+    } catch (err) {
+        console.error("process-payment-recovery:", err);
+        return res.status(500).json({ error: err.message || "Payment recovery failed" });
+    }
+});
+
+/**
+ * POST /api/cron/sync-partner-customer
+ * Called when a profile is saved, by the partner or by an admin. Body: { partnerId }
+ */
+app.post("/api/cron/sync-partner-customer", async (req, res) => {
+    if (!hasCronSecret(req)) return res.status(401).json({ error: "Unauthorized" });
+    const partnerId = String(req.body?.partnerId || "").trim();
+    if (!partnerId) return res.status(400).json({ error: "partnerId is required." });
+    return res.json({ ok: true, ...(await pushPartnerDetailsToStripe(partnerId)) });
 });
 
 /**
@@ -7165,6 +7424,9 @@ app.post("/api/upgrade-subscription", async (req, res) => {
 
         if (partnerId && listingId && collectionName) {
             const planDoc = await findLivePlanDocForListing(partnerId, listingId, collectionName);
+            if (planDoc && isInPaymentGrace(planDoc.data())) {
+                return res.status(409).json({ error: PAYMENT_DUE_MESSAGE });
+            }
             if (planDoc && isFirestorePlanLockedForChanges(planDoc.data() || {})) {
                 return res.status(409).json({
                     error: "This plan is scheduled to end or is no longer active. Editing and upgrades are not available until you repurchase.",
@@ -7664,14 +7926,14 @@ app.post("/api/upgrade-subscription", async (req, res) => {
                 }
             }
 
-            const newPrice = await stripe.prices.create({
+            const newPrice = await stripe.prices.create(taxedPrice({
                 currency: "usd",
                 unit_amount: newPlan.amount,
                 recurring: newPlan.interval ? getStripeSubscriptionRecurring(newPlan.interval) : undefined,
                 product_data: {
                     name: `Pharma Socii — ${newPlan.name}`,
                 },
-            });
+            }));
 
             const currentTierRank = resolveTierRank({
                 planId: currentPlanId,
@@ -7863,7 +8125,7 @@ app.post("/api/upgrade-subscription", async (req, res) => {
                 }
             }
 
-            const session = await stripe.checkout.sessions.create({
+            const session = await createCheckoutSession(stripe, {
                 mode: "payment",
                 line_items: [
                     {
@@ -8095,6 +8357,19 @@ app.post("/api/cancel-plan", async (req, res) => {
 
         if (cancelPlan) {
             const planStripeSubId = toStripeSubscriptionId(plan.stripeSubscriptionId);
+            // The current period was never paid for, so there is nothing to keep until its end.
+            if (isInPaymentGrace(plan) && await paymentRecovery.cancelDuringGrace(planStripeSubId)) {
+                await planRef.set({ cancelledAt: new Date() }, { merge: true });
+                await logAudit({
+                    partnerId,
+                    action: "PLAN_CANCELLED",
+                    details: "Listing plan cancelled while a payment was overdue. It ended immediately.",
+                    category: "billing",
+                    performedBy: "partner",
+                    metadata: { cancelScope, planDocId, subscriptionId: planStripeSubId },
+                });
+                return res.json({ success: true, cancelledPlan: true, cancelledFeature: false, cancelScope, cancelAt: null, endedNow: true });
+            }
             if (planStripeSubId) {
                 try {
                     const subscription = await stripe.subscriptions.update(planStripeSubId, {
@@ -8280,6 +8555,13 @@ app.post("/api/verify-payment", async (req, res) => {
         let listingData = null;
         let detailSource = null;
 
+        // Reopening an old payment link must not bring back a listing whose subscription has ended.
+        const paidSubscription = typeof session.subscription === "object" ? session.subscription : null;
+        if (["canceled", "incomplete_expired"].includes(String(paidSubscription?.status || ""))) {
+            return res.json({ success: true, updated: false, ended: true, status: session.status, paymentStatus: session.payment_status });
+        }
+        await paymentRecovery.closeAfterRepurchase(session);
+
         if (session.metadata?.jobListingPlanUpgrade === "true") {
             if (!partnerRef || !partnerId) {
                 return res.status(400).json({ error: "Missing partner for job plan upgrade verification." });
@@ -8364,6 +8646,7 @@ app.post("/api/verify-payment", async (req, res) => {
                 await db.collection("transactionsCollection").add({
                     partnerId,
                     amount: (session.amount_total || 0) / 100,
+                    ...checkoutTaxFields(session),
                     currency: session.currency || "usd",
                     status: "succeeded",
                     type: "feature",
@@ -8702,6 +8985,7 @@ app.post("/api/verify-payment", async (req, res) => {
                 await db.collection("transactionsCollection").add({
                     partnerId,
                     amount: session.amount_total / 100,
+                    ...checkoutTaxFields(session),
                     currency: session.currency,
                     status: "succeeded",
                     type: "listing",
@@ -8738,6 +9022,7 @@ app.post("/api/verify-payment", async (req, res) => {
             await db.collection("transactionsCollection").add({
                 partnerId,
                 amount: session.amount_total / 100,
+                ...checkoutTaxFields(session),
                 currency: session.currency,
                 status: "succeeded",
                 type: featureId ? "feature" : "listing",

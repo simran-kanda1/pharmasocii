@@ -30,14 +30,20 @@ export function toDateValue(value: unknown): Date | null {
     return null;
 }
 
+/** A failed renewal keeps the listing up for 7 days. The server sets and clears this date. */
+export function isInPaymentGrace(record: Record<string, unknown> | null | undefined): boolean {
+    const until = toDateValue(record?.paymentGraceUntil);
+    return Boolean(until && until.getTime() > Date.now());
+}
+
 export function isPlanBillingLive(plan: Record<string, unknown>): boolean {
     if (plan?.active === false) return false;
     if (plan?.endedForNonpayment) return false;
 
     const stripeStatus = String(plan?.stripeSubscriptionStatus || "").toLowerCase();
-    if (["past_due", "unpaid", "canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) {
-        return false;
-    }
+    if (["canceled", "cancelled", "incomplete_expired"].includes(stripeStatus)) return false;
+    if (isInPaymentGrace(plan)) return true;
+    if (["past_due", "unpaid"].includes(stripeStatus)) return false;
 
     // Stripe still billing. A stored period end in the past is a missed webhook or a
     // test clock behind wall time, not a cancellation.
