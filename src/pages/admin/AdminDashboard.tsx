@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
-import { upgradeLegacySelections } from "@/lib/categorySelection";
+import { getCurrentListingCategories, upgradeLegacySelections } from "@/lib/categorySelection";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -524,32 +524,8 @@ function CategoryTreeDropdown({
     // Read-only: group the selection the same way the form does (Category > Sub > Sub-sub).
     const byLabel = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
     const tree = new Map<string, Map<string, string[]>>();
-    const ensureCat = (c: string) => {
-      if (!tree.has(c)) tree.set(c, new Map());
-      return tree.get(c)!;
-    };
-    selectedCategories.forEach((c) => ensureCat(c));
-    selectedSubcategories.forEach((s) => {
-      const parts = s.split(" > ");
-      if (parts.length >= 2) {
-        const subs = ensureCat(parts[0]);
-        if (!subs.has(parts[1])) subs.set(parts[1], []);
-      } else {
-        const subs = ensureCat("Other");
-        if (!subs.has(s)) subs.set(s, []);
-      }
-    });
-    selectedSubSubcategories.forEach((ss) => {
-      const parts = ss.split(" > ");
-      if (parts.length >= 3) {
-        const subs = ensureCat(parts[0]);
-        const list = subs.get(parts[1]) || [];
-        if (!list.includes(parts[2])) list.push(parts[2]);
-        subs.set(parts[1], list);
-      } else {
-        const subs = ensureCat("Other");
-        if (!subs.has(ss)) subs.set(ss, []);
-      }
+    getCurrentListingCategories(catDict, { selectedCategories, selectedSubcategories, selectedSubSubcategories }).forEach((group) => {
+      tree.set(group.area, new Map(group.subs.map((sub) => [sub.label, sub.subSubs])));
     });
     const cats = Array.from(tree.keys()).sort(byLabel);
     const PREVIEW_GROUPS = 4;

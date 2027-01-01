@@ -37,22 +37,22 @@ export default function PrivacyPolicy() {
         <div className="animate-in fade-in slide-in-from-bottom-12 duration-1000 delay-150 fill-mode-both">
           <div className="bg-foreground/5 p-8 md:p-12 rounded-3xl border border-foreground/10 shadow-xl backdrop-blur-sm space-y-8 text-foreground/90 text-sm md:text-base leading-relaxed">
             {customText ? (
-              <PolicyText text={customText} />
+              <PolicyText text={customText} plainLabels />
             ) : (
               <>
                 <p>
-                  <strong>Pharma SocII</strong> (“we,” “our,” “us”) respects your privacy. This Privacy Policy explains how we collect, use, share, and protect your information when you use our Platform.
+                  Pharma SocII (“we,” “our,” “us”) respects your privacy. This Privacy Policy explains how we collect, use, share, and protect your information when you use our Platform.
                 </p>
 
             <section className="space-y-3">
               <h2 className="text-xl font-bold text-foreground">1. Information We Collect</h2>
               <p>We may collect the following information when you use Pharma SocII:</p>
               <ul className="list-disc pl-5 space-y-2 text-muted-foreground">
-                <li><strong>Account Information:</strong> Username, email address, and password.</li>
-                <li><strong>User-Generated Content:</strong> Posts, comments, discussions, and other contributions you make on the Platform.</li>
-                <li><strong>Profile & Marketplace Information:</strong> Organizational details, service categories, countries of operation, and marketplace-related fields that describe your offerings.</li>
-                <li><strong>Marketplace Representatives (Optional):</strong> Contact details or identifiers you choose to provide to represent your organization.</li>
-                <li><strong>Technical & Usage Information:</strong> Device data, IP address, browser type, operating system, and cookies or similar tracking data.</li>
+                <li>Account Information: Username, email address, and password.</li>
+                <li>User-Generated Content: Posts, comments, discussions, and other contributions you make on the Platform.</li>
+                <li>Profile & Marketplace Information: Organizational details, service categories, countries of operation, and marketplace-related fields that describe your offerings.</li>
+                <li>Marketplace Representatives (Optional): Contact details or identifiers you choose to provide to represent your organization.</li>
+                <li>Technical & Usage Information: Device data, IP address, browser type, operating system, and cookies or similar tracking data.</li>
               </ul>
             </section>
 
@@ -60,9 +60,9 @@ export default function PrivacyPolicy() {
               <h2 className="text-xl font-bold text-foreground">2. How We Use Your Information</h2>
               <p>We use the information we collect to:</p>
               <ul className="list-disc pl-5 space-y-1.5 text-muted-foreground">
-                <li><strong>Operate and Improve the Platform:</strong> Provide, maintain, and enhance features and functionality.</li>
-                <li><strong>Manage Accounts and Community Features:</strong> Enable participation in discussions and marketplace visibility.</li>
-                <li><strong>Ensure Appropriate Use:</strong> Enforce our{" "}
+                <li>Operate and Improve the Platform: Provide, maintain, and enhance features and functionality.</li>
+                <li>Manage Accounts and Community Features: Enable participation in discussions and marketplace visibility.</li>
+                <li>Ensure Appropriate Use: Enforce our{" "}
                   <Link to="/terms" className="text-primary hover:underline">
                     Terms of Use
                   </Link>{" "}
@@ -71,9 +71,9 @@ export default function PrivacyPolicy() {
                     Community Guidelines
                   </Link>
                   , and help protect against misuse, spam, or technical abuse. We do not actively monitor all content.</li>
-                <li><strong>Provide Support:</strong> Respond to inquiries and troubleshoot issues.</li>
-                <li><strong>Analytics and Insights:</strong> Create aggregated, anonymized reports to improve services.</li>
-                <li><strong>Legal and Compliance:</strong> Meet applicable legal and regulatory obligations.</li>
+                <li>Provide Support: Respond to inquiries and troubleshoot issues.</li>
+                <li>Analytics and Insights: Create aggregated, anonymized reports to improve services.</li>
+                <li>Legal and Compliance: Meet applicable legal and regulatory obligations.</li>
               </ul>
               <p className="pt-1">We do not sell your personal information.</p>
             </section>
@@ -82,10 +82,10 @@ export default function PrivacyPolicy() {
               <h2 className="text-xl font-bold text-foreground">3. Legal Basis for Processing Personal Data</h2>
               <p>We rely on different legal bases depending on the context:</p>
               <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                <li><strong>Consent:</strong> For optional information you choose to provide.</li>
-                <li><strong>Contract:</strong> To provide you with access to the Platform.</li>
-                <li><strong>Legitimate Interests:</strong> To operate, maintain, and improve the Platform, balanced against your rights.</li>
-                <li><strong>Legal Obligations:</strong> To comply with applicable laws or valid legal requests.</li>
+                <li>Consent: For optional information you choose to provide.</li>
+                <li>Contract: To provide you with access to the Platform.</li>
+                <li>Legitimate Interests: To operate, maintain, and improve the Platform, balanced against your rights.</li>
+                <li>Legal Obligations: To comply with applicable laws or valid legal requests.</li>
               </ul>
             </section>
 
@@ -93,9 +93,9 @@ export default function PrivacyPolicy() {
               <h2 className="text-xl font-bold text-foreground">4. Sharing of Information</h2>
               <p>We do not sell or trade your personal information. We may share it only in these cases:</p>
               <ul className="list-disc pl-5 space-y-2 text-muted-foreground">
-                <li><strong>Service Providers:</strong> With trusted vendors who provide hosting, analytics, security, or other business services under strict confidentiality obligations.</li>
-                <li><strong>Legal & Compliance:</strong> Where required by law, regulation, or valid legal request.</li>
-                <li><strong>Business Transfers:</strong> If Pharma SocII is involved in a merger, acquisition, or sale of assets.</li>
+                <li>Service Providers: With trusted vendors who provide hosting, analytics, security, or other business services under strict confidentiality obligations.</li>
+                <li>Legal & Compliance: Where required by law, regulation, or valid legal request.</li>
+                <li>Business Transfers: If Pharma SocII is involved in a merger, acquisition, or sale of assets.</li>
               </ul>
             </section>
 
@@ -137,11 +137,11 @@ export default function PrivacyPolicy() {
               <p>
                 We use cookies and similar technologies to improve your experience and ensure smooth operation.
               </p>
-              <p className="font-semibold text-foreground">Cookies help us with:</p>
+              <p>Cookies help us with:</p>
               <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                <li><strong>Authentication:</strong> Keep you logged in.</li>
-                <li><strong>Preferences:</strong> Remember settings (e.g., language, categories).</li>
-                <li><strong>Performance and Analytics:</strong> Understand usage and improve the Platform.</li>
+                <li>Authentication: Keep you logged in.</li>
+                <li>Preferences: Remember settings (e.g., language, categories).</li>
+                <li>Performance and Analytics: Understand usage and improve the Platform.</li>
               </ul>
               <p>
                 We use tools such as Google Analytics to collect anonymized data. We do not use cookies for advertising, and we do not sell or share cookie data for marketing.

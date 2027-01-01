@@ -21,6 +21,8 @@ export function formatCommunityCategorySegments(
 
   for (const mainLabel of mainLabels) {
     const mainNode = mains.find((m) => m.label === mainLabel);
+    // Categories removed from the list stay saved on the post but are not shown.
+    if (!mainNode && mains.length) continue;
     const bracket: string[] = [];
 
     if (subSubLabels.length && mainNode) {
@@ -55,6 +57,34 @@ export function segmentsToPlainLine(segments: CategoryDisplaySegment[]): string 
       return `${seg.main}${bracket}`;
     })
     .join(", ");
+}
+
+/** Saved post categories that still exist in the current list. */
+export function currentPostCategories(
+  doc: CommunityCategoryDoc | null,
+  post: { mainCategories?: string[]; subCategories?: string[]; subSubCategories?: string[] },
+) {
+  const mainCategories = post.mainCategories ?? [];
+  const subCategories = post.subCategories ?? [];
+  const subSubCategories = post.subSubCategories ?? [];
+  if (!doc?.mains?.length) return { mainCategories, subCategories, subSubCategories };
+  const nodes = doc.mains.filter((m) => mainCategories.includes(m.label));
+  const subs = new Set(nodes.flatMap((m) => (m.subs ?? []).map((s) => s.label)));
+  const subSubs = new Set(nodes.flatMap((m) => (m.subs ?? []).flatMap((s) => (s.subSubs ?? []).map((x) => x.label))));
+  return {
+    mainCategories: mainCategories.filter((l) => nodes.some((m) => m.label === l)),
+    subCategories: subCategories.filter((l) => subs.has(l)),
+    subSubCategories: subSubCategories.filter((l) => subSubs.has(l)),
+  };
+}
+
+export function isCurrentFilterKey(doc: CommunityCategoryDoc, key: string): boolean {
+  return doc.mains.some((m) =>
+    key === `main:${m.label}` ||
+    (m.subs ?? []).some((s) =>
+      key === `sub:${m.label}:${s.label}` || (s.subSubs ?? []).some((x) => key === `ss:${m.label}:${x.label}`),
+    ),
+  );
 }
 
 /** Build all plausible filter keys from stored post category arrays (for older posts). */

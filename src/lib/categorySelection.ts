@@ -320,3 +320,165 @@ export function upgradeLegacySelections(
         changed: true,
     };
 }
+
+type CategoryPath = { area: string; sub: string; subSub?: string };
+type CategoryIndex = {
+    areas: Map<string, string>;
+    subs: Map<string, CategoryPath>;
+    subSubs: Map<string, CategoryPath>;
+    subsByLabel: Map<string, CategoryPath[]>;
+    subSubsByLabel: Map<string, CategoryPath[]>;
+};
+
+const categoryIndexCache = new WeakMap<CategoryDict, CategoryIndex>();
+const pathKey = (...parts: string[]) => parts.map(normalize).join(" > ");
+const splitPath = (value: string) => value.split(" > ").map((p) => p.trim());
+
+function getCategoryIndex(dict: CategoryDict): CategoryIndex {
+    const cached = categoryIndexCache.get(dict);
+    if (cached) return cached;
+    const index: CategoryIndex = { areas: new Map(), subs: new Map(), subSubs: new Map(), subsByLabel: new Map(), subSubsByLabel: new Map() };
+    const push = (map: Map<string, CategoryPath[]>, label: string, path: CategoryPath) => {
+        const key = normalize(label);
+        map.set(key, [...(map.get(key) || []), path]);
+    };
+    Object.entries(dict).forEach(([area, entries]) => {
+        index.areas.set(normalize(area), area);
+        (entries || []).forEach((entry) => {
+            const sub = getSubLabel(entry);
+            index.subs.set(pathKey(area, sub), { area, sub });
+            push(index.subsByLabel, sub, { area, sub });
+            if (typeof entry === "string") return;
+            (entry.subSubcategories || []).forEach((subSub) => {
+                index.subSubs.set(pathKey(area, sub, subSub), { area, sub, subSub });
+                push(index.subSubsByLabel, subSub, { area, sub, subSub });
+            });
+        });
+    });
+    categoryIndexCache.set(dict, index);
+    return index;
+}
+
+const stringList = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+
+/**
+ * Splits saved selections into the ones that exist in the current category list (in its exact spelling)
+ * and the ones that no longer do.
+ */
+export function splitCurrentSelections(
+    dict: CategoryDict,
+    selectedCategories: string[],
+    selectedSubcategories: string[],
+    selectedSubSubcategories: string[],
+) {
+    const index = getCategoryIndex(dict);
+    const upgraded = upgradeLegacySelections(dict, stringList(selectedCategories), stringList(selectedSubcategories), stringList(selectedSubSubcategories));
+    const current = { selectedCategories: [] as string[], selectedSubcategories: [] as string[], selectedSubSubcategories: [] as string[] };
+    const retired = { selectedCategories: [] as string[], selectedSubcategories: [] as string[], selectedSubSubcategories: [] as string[] };
+    upgraded.selectedCategories.forEach((v) => {
+        const hit = index.areas.get(normalize(v));
+        if (hit) current.selectedCategories.push(hit);
+        else retired.selectedCategories.push(v);
+    });
+    upgraded.selectedSubcategories.forEach((v) => {
+        const hit = index.subs.get(pathKey(...splitPath(v)));
+        if (hit) current.selectedSubcategories.push(`${hit.area} > ${hit.sub}`);
+        else retired.selectedSubcategories.push(v);
+    });
+    upgraded.selectedSubSubcategories.forEach((v) => {
+        const hit = index.subSubs.get(pathKey(...splitPath(v)));
+        if (hit) current.selectedSubSubcategories.push(`${hit.area} > ${hit.sub} > ${hit.subSub}`);
+        else retired.selectedSubSubcategories.push(v);
+    });
+    (Object.keys(current) as (keyof typeof current)[]).forEach((k) => {
+        current[k] = uniqueByNormalized(current[k]);
+    });
+    return { current, retired };
+}
+
+export type ListingCategoryGroup = { area: string; subs: { label: string; subSubs: string[] }[] };
+
+/** The categories saved on a listing that still exist in the current list, grouped for display. */
+export function getCurrentListingCategories(dict: CategoryDict, item: Record<string, any>): ListingCategoryGroup[] {
+    const index = getCategoryIndex(dict);
+    const tree = new Map<string, Map<string, Set<string>>>();
+    const add = ({ area, sub, subSub }: { area: string; sub?: string; subSub?: string }) => {
+        if (!tree.has(area)) tree.set(area, new Map());
+        if (!sub) return;
+        const subs = tree.get(area)!;
+        if (!subs.has(sub)) subs.set(sub, new Set());
+        if (subSub) subs.get(sub)!.add(subSub);
+    };
+
+    const areaValues = [
+        ...stringList(item.selectedCategories),
+        ...stringList(item.selectedCategoriesDisplay),
+        ...stringList(item.categories),
+        ...(typeof item.categories === "string" ? item.categories.split(",") : []),
+        ...stringList([item.category, item.consultingCategory, item.eventCategory, item.jobCategory]),
+    ];
+    const subValues = [...stringList(item.selectedSubcategories), ...stringList(item.subcategories)];
+    const subSubValues = [...stringList(item.selectedSubSubcategories), ...stringList(item.subSubcategories)];
+
+    const usedAreas = new Set<string>();
+    [...areaValues, ...subValues, ...subSubValues].forEach((v) => {
+        const parts = splitPath(v);
+        const area = index.areas.get(normalize(parts[0]));
+        if (area) usedAreas.add(area);
+    });
+    const findBare = (label: string, preferSubSub = false) => {
+        const key = normalize(label);
+        const subs = index.subsByLabel.get(key) || [];
+        const subSubs = index.subSubsByLabel.get(key) || [];
+        const hits = preferSubSub ? [...subSubs, ...subs] : [...subs, ...subSubs];
+        return hits.find((h) => usedAreas.has(h.area)) || hits[0];
+    };
+
+    const claimed = new Set<string>();
+    [...subValues.map((v) => [v, false] as const), ...subSubValues.map((v) => [v, true] as const)].forEach(([v, isSubSub]) => {
+        const parts = splitPath(v);
+        if (parts.length > 1) {
+            parts.slice(1).forEach((p) => claimed.add(normalize(p)));
+            const hit = parts.length === 2 ? index.subs.get(pathKey(...parts)) : index.subSubs.get(pathKey(...parts));
+            if (hit) add(hit);
+            return;
+        }
+        const hit = findBare(v, isSubSub);
+        if (hit) add(hit);
+    });
+    // Display copies only add something when the full paths are missing.
+    stringList(item.selectedSubcategoriesDisplay).forEach((v) => {
+        if (claimed.has(normalize(v))) return;
+        const hit = findBare(v);
+        if (hit) add(hit);
+    });
+    areaValues.forEach((v) => {
+        const area = index.areas.get(normalize(v));
+        if (area) add({ area });
+        else if (!claimed.has(normalize(v))) {
+            // Older listings saved subcategories in the category field.
+            const hit = findBare(v);
+            if (hit) add(hit);
+        }
+    });
+
+    const byLabel = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
+    return Array.from(tree.keys()).sort(byLabel).map((area) => {
+        const subs = tree.get(area)!;
+        return {
+            area,
+            subs: Array.from(subs.keys()).sort(byLabel).map((label) => ({ label, subSubs: Array.from(subs.get(label)!).sort(byLabel) })),
+        };
+    });
+}
+
+/** Flat lists of the same categories, with subcategories as full "Category > Subcategory" paths. */
+export function getCurrentListingCategoryLists(dict: CategoryDict, item: Record<string, any>) {
+    const groups = getCurrentListingCategories(dict, item);
+    return {
+        categories: groups.map((g) => g.area),
+        subcategories: groups.flatMap((g) => g.subs.map((s) => `${g.area} > ${s.label}`)),
+        subSubcategories: groups.flatMap((g) => g.subs.flatMap((s) => s.subSubs.map((ss) => `${g.area} > ${s.label} > ${ss}`))),
+    };
+}

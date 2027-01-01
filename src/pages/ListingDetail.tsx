@@ -14,7 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useDirectoryCategories } from "@/hooks/useDirectoryCategories";
 import { REGION_COUNTRY_MAP } from "@/constants/regions";
-import { matchCategoryOrSub } from "@/lib/categorySelection";
+import { getCurrentListingCategories, getCurrentListingCategoryLists } from "@/lib/categorySelection";
 import { formatEventLocation, formatJobLocation } from "@/lib/utils";
 
 
@@ -214,442 +214,25 @@ export default function ListingDetail() {
                 item.jobCountry || item.country
             )
             : "";
-    const jobCatsArray = type === "jobs" 
-        ? (() => {
-            const list: string[] = [];
-            if (Array.isArray(item.selectedCategoriesDisplay) && item.selectedCategoriesDisplay.length > 0) {
-                list.push(...item.selectedCategoriesDisplay);
-            } else if (Array.isArray(item.selectedCategories) && item.selectedCategories.length > 0) {
-                list.push(...item.selectedCategories);
-            } else if (Array.isArray(item.categories) && item.categories.length > 0) {
-                list.push(...item.categories);
-            } else if (typeof item.categories === "string" && item.categories.trim()) {
-                list.push(...item.categories.split(",").map((s: string) => s.trim()));
-            } else if (typeof item.category === "string" && item.category.trim()) {
-                list.push(item.category.trim());
-            }
-
-            if (Array.isArray(item.selectedSubcategoriesDisplay) && item.selectedSubcategoriesDisplay.length > 0) {
-                list.push(...item.selectedSubcategoriesDisplay);
-            } else if (Array.isArray(item.selectedSubcategories) && item.selectedSubcategories.length > 0) {
-                list.push(...item.selectedSubcategories.map((s: string) => s.split(" > ").pop()?.trim() || s.trim()));
-            }
-
-            if (Array.isArray(item.selectedSubSubcategories) && item.selectedSubSubcategories.length > 0) {
-                list.push(...item.selectedSubSubcategories.map((s: string) => s.split(" > ").pop()?.trim() || s.trim()));
-            }
-
-            return Array.from(new Set(list.filter(Boolean))).sort((a, b) =>
-                a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
-            );
-        })()
-        : [];
     const jobTypeLabel = type === "jobs" ? (item.jobtype || item.positionType || "") : "";
     const jobDeadlineFormatted = type === "jobs" && item.applicationDeadline ? formatDate(item.applicationDeadline) : null;
 
-    // Helper to group subcategories by Area as per the new taxonomy setup
-    const getGroupedCategories = () => {
-        // Comprehensive fallbacks for different field names used in Firestore
-        const selectedAreas = Array.isArray(item.selectedCategoriesDisplay) ? item.selectedCategoriesDisplay :
-            (Array.isArray(item.selectedCategories) ? item.selectedCategories :
-                (Array.isArray(item.categories) ? item.categories :
-                    (item.category ? [item.category] :
-                        (item.consultingCategory ? [item.consultingCategory] : []))));
-
-        const rawSubList: string[] = [];
-        if (Array.isArray(item.selectedSubcategories)) rawSubList.push(...item.selectedSubcategories);
-        if (Array.isArray(item.selectedSubcategoriesDisplay)) rawSubList.push(...item.selectedSubcategoriesDisplay);
-        if (Array.isArray(item.subcategories)) rawSubList.push(...item.subcategories);
-        const allSelectedSubs = Array.from(new Set(rawSubList));
-
-        const allSelectedSubSubs = Array.isArray(item.selectedSubSubcategories) ? item.selectedSubSubcategories :
-            (Array.isArray(item.subSubcategories) ? item.subSubcategories : []);
-
-        const serviceRegions = Array.isArray(item.serviceRegions) ? item.serviceRegions : [];
-        const serviceCountries = Array.isArray(item.serviceCountries) ? item.serviceCountries : [];
-
-        const normalize = (s: any) => (typeof s === 'string' ? s.toLowerCase().trim() : "");
-
-        const categoriesDict = type === "business" 
-            ? businessCategories 
-            : type === "consulting" 
-            ? consultingCategories 
-            : type === "events" 
-            ? eventsCategories 
-            : jobsCategories;
-
-        // Legacy area aliases mapping old taxonomy category names to active categories
-        const LEGACY_AREA_ALIASES: Record<string, string> = {
-            "container closures & packaging": "Packaging & Delivery Systems",
-            "container closures packaging": "Packaging & Delivery Systems",
-            "packaging": "Packaging & Delivery Systems",
-            "clinical research & related activities": "Clinical Research Services",
-            "clinical research related activities": "Clinical Research Services",
-            "clinical research & development": "Clinical Research Services",
-            "clinical research": "Clinical Research Services",
-            "engineering": "Engineering Services",
-            "equipment": "Equipment Support Services",
-            "equipment suppliers": "Equipment Support Services",
-            "facility design and qualifications": "Available Facilities & Infrastructure",
-            "facility & infrastructure": "Available Facilities & Infrastructure",
-            "materials/ excipients / cells": "Materials, Excipients & Bioprocess Supplies",
-            "materials excipients cells": "Materials, Excipients & Bioprocess Supplies",
-            "medical devices": "Medical Devices & Delivery Systems",
-            "laboratory & related services": "Laboratory & Analytical Services",
-            "laboratory and related services": "Laboratory & Analytical Services",
-            "regulatory services": "Regulatory Services",
-        };
-
-        const KNOWN_SPECIALIZATION_PARENT_MAP: Record<string, { area: string; sub?: string }> = {
-            "equipment maintenance & calibration": { area: "Laboratory & Analytical Services" },
-            "extractable and leachable studies": { area: "Laboratory & Analytical Services" },
-            "filter compatibility studies": { area: "Laboratory & Analytical Services" },
-            "laboratory informatics": { area: "Laboratory & Analytical Services" },
-            "laboratory network": { area: "Laboratory & Analytical Services" },
-            "clinical writing": { area: "Regulatory Services" },
-            "cmc writing": { area: "Regulatory Services" },
-            "non-clinical writing": { area: "Regulatory Services" },
-        };
-
-        // Build active taxonomy lookup indices
-        type SubSubHit = { area: string; sub: string; subSub: string };
-        type SubHit = { area: string; sub: string };
-
-        const subSubIndex: SubSubHit[] = [];
-        const subIndex: SubHit[] = [];
-        const activeAreas = new Set<string>();
-
-        Object.entries(categoriesDict || {}).forEach(([areaName, entries]) => {
-            activeAreas.add(areaName);
-            (entries || []).forEach((entry: any) => {
-                const subLabel = typeof entry === "string" ? entry : entry.label;
-                subIndex.push({ area: areaName, sub: subLabel });
-                if (typeof entry !== "string" && Array.isArray(entry.subSubcategories)) {
-                    entry.subSubcategories.forEach((ss: string) => {
-                        subSubIndex.push({ area: areaName, sub: subLabel, subSub: ss });
-                    });
-                }
-            });
-        });
-
-        // Helper to match token in subSubIndex
-        const findSubSubHit = (token: string): SubSubHit | undefined => {
-            const raw = token.includes(" > ") ? token.split(" > ").pop()?.trim() || token : token;
-
-            // 1. Exact or matchCategoryOrSub
-            let found = subSubIndex.find((hit) => matchCategoryOrSub(raw, hit.subSub));
-            if (found) return found;
-
-            // 2. Compound matching (token has "Ampoules & Vials", matches hit "Ampoules")
-            if (raw.includes("&") || raw.includes("/")) {
-                const parts = raw.split(/[&/]/).map((p) => normalize(p)).filter(Boolean);
-                found = subSubIndex.find((hit) => parts.includes(normalize(hit.subSub)));
-                if (found) return found;
-            }
-
-            return undefined;
-        };
-
-        // Helper to match token in subIndex
-        const findSubHit = (token: string): SubHit | undefined => {
-            const raw = token.includes(" > ") ? token.split(" > ").pop()?.trim() || token : token;
-
-            let found = subIndex.find((hit) => matchCategoryOrSub(raw, hit.sub));
-            if (found) return found;
-
-            if (raw.includes("&") || raw.includes("/")) {
-                const parts = raw.split(/[&/]/).map((p: string) => normalize(p)).filter(Boolean);
-                found = subIndex.find((hit) => parts.includes(normalize(hit.sub)));
-                if (found) return found;
-            }
-
-            return undefined;
-        };
-
-        // Resolve an Area name (active taxonomy, case-insensitive, or legacy alias)
-        const resolveAreaName = (area: string): string | undefined => {
-            if (!area) return undefined;
-            const norm = normalize(area);
-            for (const active of activeAreas) {
-                if (normalize(active) === norm) return active;
-            }
-            const alias = LEGACY_AREA_ALIASES[norm];
-            if (alias) {
-                for (const active of activeAreas) {
-                    if (normalize(active) === normalize(alias)) return active;
-                }
-                return alias;
-            }
-            return area.trim();
-        };
-
-        // Map: Area -> Map of (SubcategoryLabel -> Set of Sub-subcategories)
-        const areaMap = new Map<string, Map<string, Set<string>>>();
-        const getOrCreateArea = (area: string) => {
-            let m = areaMap.get(area);
-            if (!m) {
-                m = new Map<string, Set<string>>();
-                areaMap.set(area, m);
-            }
-            return m;
-        };
-
-        // Resolved selected areas for this listing
-        const resolvedSelectedAreas = new Set<string>();
-        // Older listings saved subcategories in the category field ("Oncology", "Comparability").
-        // Those aren't real top-level categories, so file them under their parent instead of
-        // showing each one as its own category.
-        const bareAreaTokens: string[] = [];
-        const isActiveArea = (name: string) => {
-            const n = normalize(name);
-            for (const active of activeAreas) if (normalize(active) === n) return true;
-            return false;
-        };
-        (selectedAreas as string[]).forEach((area) => {
-            if (typeof area !== "string" || !area.trim()) return;
-            const resolved = resolveAreaName(area);
-            const isRealArea =
-                !!resolved && (isActiveArea(resolved) || !!LEGACY_AREA_ALIASES[normalize(area)] || activeAreas.size === 0);
-            if (!isRealArea && (findSubHit(area) || findSubSubHit(area))) {
-                bareAreaTokens.push(area);
-                return;
-            }
-            if (resolved) {
-                resolvedSelectedAreas.add(resolved);
-                getOrCreateArea(resolved);
-            }
-        });
-
-        // Track claimed tokens and claimed area-sub pairs to avoid duplicates
-        const claimedTokens = new Set<string>();
-        const claimedAreaSubs = new Set<string>(); // "normArea::normSub"
-
-        // Combine all sub/sub-sub tokens from Firestore listing
-        const allTokens = [
-            ...allSelectedSubSubs.map((t: string) => ({ raw: t })),
-            ...allSelectedSubs.map((t: string) => ({ raw: t })),
-            ...bareAreaTokens.map((t: string) => ({ raw: t })),
-        ];
-
-        // ══════════════════════════════════════════════════════════════════════
-        // PASS 1: Explicit Composite Paths ("Area > Sub" or "Area > Sub > SubSub")
-        // These are authoritative explicit user selections. NEVER discard the parent area!
-        // ══════════════════════════════════════════════════════════════════════
-        allTokens.forEach(({ raw }) => {
-            if (!raw || typeof raw !== "string" || !raw.includes(" > ")) return;
-            const parts = raw.split(" > ").map((p) => p.trim()).filter(Boolean);
-            if (parts.length < 2) return;
-
-            const area = resolveAreaName(parts[0]) || parts[0];
-            const sub = parts[1];
-            const subSub = parts[2];
-
-            const subMap = getOrCreateArea(area);
-            let ssSet = subMap.get(sub);
-            if (!ssSet) {
-                ssSet = new Set<string>();
-                subMap.set(sub, ssSet);
-            }
-            if (subSub) {
-                ssSet.add(subSub);
-            }
-
-            claimedTokens.add(normalize(raw));
-            claimedAreaSubs.add(`${normalize(area)}::${normalize(sub)}`);
-            if (subSub) {
-                claimedAreaSubs.add(`${normalize(area)}::${normalize(sub)}::${normalize(subSub)}`);
-            }
-        });
-
-        // ══════════════════════════════════════════════════════════════════════
-        // PASS 2: Bare / Unscoped Tokens (e.g. "Packaging", "Filling")
-        // ALWAYS scope to the listing's selected areas FIRST! Never blindly search
-        // unselected areas across the global taxonomy!
-        // ══════════════════════════════════════════════════════════════════════
-        const orphanEntries: { label: string; subSubs: string[] }[] = [];
-
-        allTokens.forEach(({ raw }) => {
-            if (!raw || typeof raw !== "string") return;
-            if (claimedTokens.has(normalize(raw))) return;
-
-            const leaf = raw.includes(" > ") ? raw.split(" > ").pop()?.trim() || raw : raw;
-            const normLeaf = normalize(leaf);
-
-            // If this leaf has already been claimed under any of the listing's selected areas, skip it!
-            let alreadyClaimedInSelectedArea = false;
-            for (const selArea of resolvedSelectedAreas) {
-                if (claimedAreaSubs.has(`${normalize(selArea)}::${normLeaf}`)) {
-                    alreadyClaimedInSelectedArea = true;
-                    break;
-                }
-            }
-            if (alreadyClaimedInSelectedArea) {
-                claimedTokens.add(normalize(raw));
-                return;
-            }
-
-            // Step 2A: Check if leaf matches a direct Subcategory (Level 2) in ANY of the listing's selected areas
-            let matchedInSelected = false;
-            for (const selArea of resolvedSelectedAreas) {
-                const entries = (categoriesDict as any)?.[selArea] || [];
-                for (const entry of entries) {
-                    const subLabel = typeof entry === "string" ? entry : entry.label;
-                    if (matchCategoryOrSub(leaf, subLabel)) {
-                        const subMap = getOrCreateArea(selArea);
-                        if (!subMap.has(subLabel)) {
-                            subMap.set(subLabel, new Set<string>());
-                        }
-                        claimedTokens.add(normalize(raw));
-                        claimedAreaSubs.add(`${normalize(selArea)}::${normalize(subLabel)}`);
-                        matchedInSelected = true;
-                        break;
-                    }
-                }
-                if (matchedInSelected) break;
-            }
-            if (matchedInSelected) return;
-
-            // Step 2B: Check if leaf matches a Sub-subcategory (Level 3) in ANY of the listing's selected areas
-            for (const selArea of resolvedSelectedAreas) {
-                const entries = (categoriesDict as any)?.[selArea] || [];
-                for (const entry of entries) {
-                    if (typeof entry !== "string" && Array.isArray(entry.subSubcategories)) {
-                        const matchedSubSub = entry.subSubcategories.find((ss: string) => matchCategoryOrSub(leaf, ss));
-                        if (matchedSubSub) {
-                            const subMap = getOrCreateArea(selArea);
-                            let ssSet = subMap.get(entry.label);
-                            if (!ssSet) {
-                                ssSet = new Set<string>();
-                                subMap.set(entry.label, ssSet);
-                            }
-                            ssSet.add(matchedSubSub);
-                            claimedTokens.add(normalize(raw));
-                            claimedAreaSubs.add(`${normalize(selArea)}::${normalize(entry.label)}::${normalize(matchedSubSub)}`);
-                            matchedInSelected = true;
-                            break;
-                        }
-                    }
-                }
-                if (matchedInSelected) break;
-            }
-            if (matchedInSelected) return;
-
-            // Step 2C: If listing has ONLY 1 selected area and leaf is still unmatched, attach it to that selected area
-            if (resolvedSelectedAreas.size === 1) {
-                const singleArea = Array.from(resolvedSelectedAreas)[0];
-                const subMap = getOrCreateArea(singleArea);
-                if (!subMap.has(leaf)) {
-                    subMap.set(leaf, new Set<string>());
-                }
-                claimedTokens.add(normalize(raw));
-                claimedAreaSubs.add(`${normalize(singleArea)}::${normLeaf}`);
-                return;
-            }
-
-            // Step 2D: Global taxonomy fallback - check Subcategory (Level 2) globally FIRST
-            const sHit = findSubHit(leaf);
-            if (sHit) {
-                const subMap = getOrCreateArea(sHit.area);
-                if (!subMap.has(sHit.sub)) {
-                    subMap.set(sHit.sub, new Set<string>());
-                }
-                claimedTokens.add(normalize(raw));
-                claimedAreaSubs.add(`${normalize(sHit.area)}::${normalize(sHit.sub)}`);
-                return;
-            }
-
-            // Step 2E: Global taxonomy fallback - check Sub-subcategory (Level 3) globally
-            const ssHit = findSubSubHit(leaf);
-            if (ssHit) {
-                const subMap = getOrCreateArea(ssHit.area);
-                let ssSet = subMap.get(ssHit.sub);
-                if (!ssSet) {
-                    ssSet = new Set<string>();
-                    subMap.set(ssHit.sub, ssSet);
-                }
-                ssSet.add(leaf);
-                claimedTokens.add(normalize(raw));
-                claimedAreaSubs.add(`${normalize(ssHit.area)}::${normalize(ssHit.sub)}::${normalize(leaf)}`);
-                return;
-            }
-
-            // Step 2F: Known parent category mapping for legacy specializations
-            const fallback = KNOWN_SPECIALIZATION_PARENT_MAP[normLeaf];
-            if (fallback) {
-                const targetArea = resolveAreaName(fallback.area) || fallback.area;
-                const subMap = getOrCreateArea(targetArea);
-                const subLabel = fallback.sub || leaf;
-                if (!subMap.has(subLabel)) {
-                    subMap.set(subLabel, new Set<string>());
-                }
-                claimedTokens.add(normalize(raw));
-                claimedAreaSubs.add(`${normalize(targetArea)}::${normalize(subLabel)}`);
-                return;
-            }
-
-            // Step 2G: Unmatched orphan
-            orphanEntries.push({ label: leaf, subSubs: [] });
-            claimedTokens.add(normalize(raw));
-        });
-
-        // Build the final grouped list
-        const grouped: {
-            area: string;
-            subs: { label: string; subSubs: string[] }[];
-            regions: string[];
-            countries: string[];
-        }[] = [];
-
-        areaMap.forEach((subMap, areaName) => {
-            const subs: { label: string; subSubs: string[] }[] = [];
-            subMap.forEach((ssSet, subLabel) => {
-                subs.push({
-                    label: subLabel,
-                    subSubs: Array.from(ssSet).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
-                });
-            });
-
-            // Sort subcategories alphabetically
-            subs.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
-
-            // Only display this area if:
-            // 1. It has matched subcategories (subs.length > 0), OR
-            // 2. It is an active category in categoriesDict whose taxonomy legitimately has no subcategories (leaf category).
-            // Do NOT render empty legacy areas (like old "Container Closures & Packaging" when all its subs moved to "Packaging & Delivery Systems").
-            const isExplicitlySelected = (selectedAreas as string[]).some(
-                (sa) => normalize(sa) === normalize(areaName)
-            );
-            const areaInTaxonomy = (categoriesDict as any)?.[areaName];
-            const isLegitLeafArea = Array.isArray(areaInTaxonomy) && areaInTaxonomy.length === 0;
-
-            if (subs.length > 0 || isLegitLeafArea || isExplicitlySelected) {
-                grouped.push({
-                    area: areaName,
-                    subs,
-                    regions: serviceRegions,
-                    countries: serviceCountries,
-                });
-            }
-        });
-
-        // Sort categories/areas in alphabetical order
-        grouped.sort((a, b) => a.area.localeCompare(b.area, undefined, { sensitivity: "base" }));
-
-        // Only display "Other selected specializations" if there are actual unmatched orphan tokens
-        if (orphanEntries.length > 0) {
-            orphanEntries.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
-            grouped.push({
-                area: "Other selected specializations",
-                subs: orphanEntries,
-                regions: serviceRegions,
-                countries: serviceCountries,
-            });
-        }
-
-        return grouped;
-    };
-
-    const groupedCategories = getGroupedCategories();
+    // Only categories that still exist in the current list are shown.
+    const categoriesDict = type === "business"
+        ? businessCategories
+        : type === "consulting"
+        ? consultingCategories
+        : type === "events"
+        ? eventsCategories
+        : jobsCategories;
+    const serviceRegions = Array.isArray(item.serviceRegions) ? item.serviceRegions : [];
+    const serviceCountries = Array.isArray(item.serviceCountries) ? item.serviceCountries : [];
+    const groupedCategories = getCurrentListingCategories(categoriesDict, item).map((group) => ({
+        ...group,
+        regions: serviceRegions,
+        countries: serviceCountries,
+    }));
+    const currentCategoryLists = getCurrentListingCategoryLists(categoriesDict, item);
 
     return (
         <div className="min-h-0 w-full flex-1 bg-background">
@@ -836,59 +419,7 @@ export default function ListingDetail() {
                                                 );
                                             }
 
-                                            const cats = (() => {
-                                                const list: string[] = [];
-                                                if (Array.isArray(item.selectedCategoriesDisplay) && item.selectedCategoriesDisplay.length > 0) {
-                                                    list.push(...item.selectedCategoriesDisplay);
-                                                } else if (Array.isArray(item.selectedCategories) && item.selectedCategories.length > 0) {
-                                                    list.push(...item.selectedCategories);
-                                                } else if (Array.isArray(item.categories) && item.categories.length > 0) {
-                                                    list.push(...item.categories);
-                                                } else if (typeof item.categories === "string" && item.categories.trim()) {
-                                                    list.push(...item.categories.split(",").map((s: string) => s.trim()));
-                                                } else if (typeof item.category === "string" && item.category.trim()) {
-                                                    list.push(item.category.trim());
-                                                }
-
-                                                if (Array.isArray(item.selectedSubcategoriesDisplay) && item.selectedSubcategoriesDisplay.length > 0) {
-                                                    list.push(...item.selectedSubcategoriesDisplay);
-                                                } else if (Array.isArray(item.selectedSubcategories) && item.selectedSubcategories.length > 0) {
-                                                    list.push(...item.selectedSubcategories.map((s: string) => s.split(" > ").pop()?.trim() || s.trim()));
-                                                }
-
-                                                if (Array.isArray(item.selectedSubSubcategories) && item.selectedSubSubcategories.length > 0) {
-                                                    list.push(...item.selectedSubSubcategories.map((s: string) => s.split(" > ").pop()?.trim() || s.trim()));
-                                                }
-
-                                                return Array.from(new Set(list.filter(Boolean))).sort((a, b) =>
-                                                    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true })
-                                                );
-                                            })();
-
-                                            if (cats.length === 0) return null;
-
-                                            const initialLimit = 3;
-                                            const hasMore = cats.length > initialLimit;
-
-                                            return (
-                                                <div className="flex items-start gap-3 bg-background/60 rounded-xl px-4 py-3 border border-foreground/10 h-full">
-                                                    <Globe className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                                                    <div className="flex-1 min-w-0">
-                                                        <p className="text-[10px] font-bold text-muted-foreground tracking-widest mb-0.5">Categories</p>
-                                                        <div className="text-sm font-semibold text-foreground">
-                                                            {showAllCategories ? cats.join(", ") : cats.slice(0, initialLimit).join(", ") + (hasMore ? "..." : "")}
-                                                            {hasMore && (
-                                                                <button
-                                                                    onClick={() => setShowAllCategories(!showAllCategories)}
-                                                                    className="ml-2 text-[10px] text-primary hover:underline font-bold tracking-tighter"
-                                                                >
-                                                                    {showAllCategories ? "Show less" : `+${cats.length - initialLimit} more`}
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
+                                            return null;
                                         })()}
                                     </div>
                                 )}
@@ -1002,31 +533,7 @@ export default function ListingDetail() {
                                                 );
                                             }
 
-                                            if (jobCatsArray.length === 0) return null;
-
-                                            const initialLimit = 3;
-                                            const hasMore = jobCatsArray.length > initialLimit;
-
-                                            return (
-                                                <div className="flex items-start gap-3 bg-background/60 rounded-xl px-4 py-3 border border-foreground/10 h-full">
-                                                    <LayoutList className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                                                    <div className="flex-1 min-w-0">
-                                                        <p className="text-[10px] font-bold text-muted-foreground tracking-widest mb-0.5">Categories</p>
-                                                        <div className="text-sm font-semibold text-foreground">
-                                                            {showAllCategories ? jobCatsArray.join(", ") : jobCatsArray.slice(0, initialLimit).join(", ") + (hasMore ? "..." : "")}
-                                                            {hasMore && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setShowAllCategories(!showAllCategories)}
-                                                                    className="ml-2 text-[10px] text-primary hover:underline font-bold tracking-tighter"
-                                                                >
-                                                                    {showAllCategories ? "Show less" : `+${jobCatsArray.length - initialLimit} more`}
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
+                                            return null;
                                         })()}
                                     </div>
                                 )}
@@ -1269,7 +776,7 @@ export default function ListingDetail() {
 
 
                 {/* Subcategories detail for jobs */}
-                {type === "jobs" && (Array.isArray(item.selectedSubcategories) && item.selectedSubcategories.length > 0) && (
+                {type === "jobs" && currentCategoryLists.subcategories.length > 0 && (
                     <div className="mb-12">
                         <Card className="rounded-3xl border-foreground/10 shadow-lg overflow-hidden">
                             <div className="bg-muted/30 px-8 py-5 border-b border-foreground/10">
@@ -1278,12 +785,12 @@ export default function ListingDetail() {
                                 </h3>
                             </div>
                             <div className="p-8 flex flex-wrap gap-2">
-                                {item.selectedSubcategories.slice().sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((sub: string, idx: number) => (
+                                {currentCategoryLists.subcategories.slice().sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((sub: string, idx: number) => (
                                     <Badge key={idx} variant="secondary" className="text-sm py-1.5 px-4 rounded-xl bg-primary/5 text-primary border-primary/10 font-medium">
                                         {sub.split(" > ").pop()}
                                     </Badge>
                                 ))}
-                                {Array.isArray(item.selectedSubSubcategories) && item.selectedSubSubcategories.slice().sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((ss: string, idx: number) => (
+                                {currentCategoryLists.subSubcategories.slice().sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((ss: string, idx: number) => (
                                     <Badge key={`ss-${idx}`} variant="outline" className="text-sm py-1.5 px-4 rounded-xl font-medium">
                                         {ss.split(" > ").pop()}
                                     </Badge>

@@ -14,6 +14,8 @@ import {
 } from "@/lib/adminCommunityData";
 import { formatAdminDate } from "@/lib/formatAdminDate";
 import { formatPostCategoriesDisplay } from "@/lib/adminCommunityDisplay";
+import { useCommunityCategories } from "@/hooks/useCommunityCategories";
+import { currentPostCategories } from "@/lib/communityCategoryDisplay";
 
 type Props = {
   postId: string;
@@ -30,6 +32,7 @@ export function AdminPostDetailPage({
   onStatusChanged,
   backLabel = "Back To Posts",
 }: Props) {
+  const { categoryDoc } = useCommunityCategories();
   const [post, setPost] = useState<AdminPostDetail | null>(null);
   const [reports, setReports] = useState<AdminSpamReportRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -128,9 +131,9 @@ export function AdminPostDetailPage({
           {
             label: "Categories",
             value: formatPostCategoriesDisplay(
-              post.mainCategories,
-              post.subCategories,
-              post.subSubCategories,
+              currentPostCategories(categoryDoc, post).mainCategories,
+              currentPostCategories(categoryDoc, post).subCategories,
+              currentPostCategories(categoryDoc, post).subSubCategories,
             ),
           },
           {

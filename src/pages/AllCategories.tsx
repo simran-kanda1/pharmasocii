@@ -27,15 +27,11 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { toTitleCase, formatEventLocation, formatJobLocation } from "@/lib/utils";
-import { matchCategoryOrSub } from "@/lib/categorySelection";
+import { getCurrentListingCategoryLists, matchCategoryOrSub } from "@/lib/categorySelection";
 
 import { useDirectoryCategories } from "@/hooks/useDirectoryCategories";
 import { useHealthAuthorities } from "@/hooks/useHealthAuthorities";
 import {
-    DEFAULT_BUSINESS_CATEGORIES as BUSINESS_CATEGORIES,
-    DEFAULT_CONSULTING_CATEGORIES as CONSULTING_CATEGORIES,
-    DEFAULT_EVENTS_CATEGORIES as EVENTS_CATEGORIES,
-    DEFAULT_JOBS_CATEGORIES as JOBS_CATEGORIES,
     getSubLabel,
     hasSubSub,
     type SubcategoryEntry,
@@ -44,10 +40,6 @@ import {
 import { DEFAULT_HEALTH_AUTHORITIES as HEALTH_AUTHORITIES } from "@/lib/defaultHealthAuthorities";
 
 export {
-    BUSINESS_CATEGORIES,
-    CONSULTING_CATEGORIES,
-    EVENTS_CATEGORIES,
-    JOBS_CATEGORIES,
     getSubLabel,
     hasSubSub,
     HEALTH_AUTHORITIES,
@@ -351,31 +343,15 @@ export default function AllCategories() {
         });
     });
 
+    const profileCategories = getCurrentListingCategoryLists(currentCategoriesDict, selectedProfile || {});
+
     // ── Filter logic: all three levels use array state ──
     const filteredBusinesses = data.filter((item) => {
-        const itemSubs: string[] = Array.isArray(item.selectedSubcategoriesDisplay)
-            ? item.selectedSubcategoriesDisplay
-            : Array.isArray(item.selectedSubcategories)
-                ? item.selectedSubcategories
-            : Array.isArray(item.subcategories)
-                ? item.subcategories
-                : [];
-        const itemSubSubs: string[] = Array.isArray(item.selectedSubSubcategories)
-            ? item.selectedSubSubcategories
-            : Array.isArray(item.subSubcategories)
-                ? item.subSubcategories
-                : [];
-        const rawCategoriesList: string[] = [
-            ...(Array.isArray(item.selectedCategoriesDisplay) ? item.selectedCategoriesDisplay : []),
-            ...(Array.isArray(item.selectedCategories) ? item.selectedCategories : []),
-            ...(Array.isArray(item.categories) ? item.categories : []),
-            ...(typeof item.categories === "string" ? item.categories.split(",").map((s: string) => s.trim()) : []),
-            ...(typeof item.category === "string" ? [item.category] : []),
-            ...(typeof item.consultingCategory === "string" ? [item.consultingCategory] : []),
-            ...(typeof item.eventCategory === "string" ? [item.eventCategory] : []),
-            ...(typeof item.jobCategory === "string" ? [item.jobCategory] : []),
-        ].filter(Boolean);
-        const itemCategories: string[] = Array.from(new Set(rawCategoriesList));
+        const {
+            categories: itemCategories,
+            subcategories: itemSubs,
+            subSubcategories: itemSubSubs,
+        } = getCurrentListingCategoryLists(currentCategoriesDict, item);
 
         if (searchQuery.trim()) {
             const searchTerms = searchQuery.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -1171,15 +1147,14 @@ export default function AllCategories() {
                                             <p className="font-semibold capitalize">{selectedProfile.selectedPlan?.replace(/_/g, ' ') || selectedProfile.planId?.replace(/_/g, ' ') || "N/A"}</p>
                                         </div>
                                     </div>
-                                    {(Array.isArray(selectedProfile.selectedSubcategoriesDisplay) && selectedProfile.selectedSubcategoriesDisplay.length > 0) ||
-                                    (Array.isArray(selectedProfile.selectedSubcategories) && selectedProfile.selectedSubcategories.length > 0) ? (
+                                    {profileCategories.subcategories.length > 0 ? (
                                         <div>
                                             <p className="font-bold mb-2 text-sm text-muted-foreground tracking-wider">Specializations</p>
                                             <div className="flex flex-wrap gap-2">
-                                                {[...(selectedProfile.selectedSubcategoriesDisplay || selectedProfile.selectedSubcategories || [])].sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((s: string, i: number) => (
+                                                {[...profileCategories.subcategories].sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((s: string, i: number) => (
                                                     <span key={i} className="bg-foreground/10 px-3 py-1 rounded-full text-xs">{s.split(" > ").pop()}</span>
                                                 ))}
-                                                {Array.isArray(selectedProfile.selectedSubSubcategories) && [...selectedProfile.selectedSubSubcategories].sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((s: string, i: number) => (
+                                                {[...profileCategories.subSubcategories].sort((a: string, b: string) => (a.split(" > ").pop() || a).localeCompare(b.split(" > ").pop() || b, undefined, { sensitivity: "base" })).map((s: string, i: number) => (
                                                     <span key={`ss-${i}`} className="bg-primary/10 text-primary px-3 py-1 rounded-full text-xs">{s.split(" > ").pop()}</span>
                                                 ))}
                                             </div>

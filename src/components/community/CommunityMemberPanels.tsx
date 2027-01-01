@@ -36,7 +36,7 @@ import {
   purgeExpiredNotifications,
   type MemberNotification,
 } from "@/lib/communityNotifications";
-import { postMatchesFilterKeys } from "@/lib/communityCategoryDisplay";
+import { currentPostCategories, postMatchesFilterKeys } from "@/lib/communityCategoryDisplay";
 import { HIDE_DIRECTORY_DATA_PREVIEW } from "@/lib/partnerListingPublic";
 
 type Props = {
@@ -238,14 +238,14 @@ export function CommunityMemberPanels({
       if (myPostsSearch.trim()) {
         const s = myPostsSearch.toLowerCase().trim();
         const matchTitle = String(p.title || "").toLowerCase().includes(s);
-        const matchMain = (p.mainCategories || []).some((c) => String(c).toLowerCase().includes(s));
-        const matchSub = (p.subCategories || []).some((c) => String(c).toLowerCase().includes(s));
-        const matchSubSub = (p.subSubCategories || []).some((c) => String(c).toLowerCase().includes(s));
+        const matchMain = currentPostCategories(categoryDoc, p).mainCategories.some((c) => String(c).toLowerCase().includes(s));
+        const matchSub = currentPostCategories(categoryDoc, p).subCategories.some((c) => String(c).toLowerCase().includes(s));
+        const matchSubSub = currentPostCategories(categoryDoc, p).subSubCategories.some((c) => String(c).toLowerCase().includes(s));
         if (!matchTitle && !matchMain && !matchSub && !matchSubSub) return false;
       }
       return true;
     });
-  }, [myPosts, selectedCountries, selectedFilterKeys, myPostsSearch]);
+  }, [myPosts, selectedCountries, selectedFilterKeys, myPostsSearch, categoryDoc]);
 
   const filteredSavedPosts = useMemo(() => {
     return savedPosts.filter((p) => {
@@ -264,14 +264,14 @@ export function CommunityMemberPanels({
       if (savedPostsSearch.trim()) {
         const s = savedPostsSearch.toLowerCase().trim();
         const matchTitle = String(p.title || "").toLowerCase().includes(s);
-        const matchMain = (p.mainCategories || []).some((c) => String(c).toLowerCase().includes(s));
-        const matchSub = (p.subCategories || []).some((c) => String(c).toLowerCase().includes(s));
-        const matchSubSub = (p.subSubCategories || []).some((c) => String(c).toLowerCase().includes(s));
+        const matchMain = currentPostCategories(categoryDoc, p).mainCategories.some((c) => String(c).toLowerCase().includes(s));
+        const matchSub = currentPostCategories(categoryDoc, p).subCategories.some((c) => String(c).toLowerCase().includes(s));
+        const matchSubSub = currentPostCategories(categoryDoc, p).subSubCategories.some((c) => String(c).toLowerCase().includes(s));
         if (!matchTitle && !matchMain && !matchSub && !matchSubSub) return false;
       }
       return true;
     });
-  }, [savedPosts, selectedCountries, selectedFilterKeys, savedPostsSearch]);
+  }, [savedPosts, selectedCountries, selectedFilterKeys, savedPostsSearch, categoryDoc]);
 
   const filteredSavedComments = useMemo(() => {
     if (!savedCommentsSearch.trim()) return savedComments;

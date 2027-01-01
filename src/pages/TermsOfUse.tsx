@@ -37,11 +37,11 @@ export default function TermsOfUse() {
         <div className="animate-in fade-in slide-in-from-bottom-12 duration-1000 delay-150 fill-mode-both">
           <div className="bg-foreground/5 p-8 md:p-12 rounded-3xl border border-foreground/10 shadow-xl backdrop-blur-sm space-y-8 text-foreground/90 text-sm md:text-base leading-relaxed">
             {customText ? (
-              <PolicyText text={customText} />
+              <PolicyText text={customText} plainLabels />
             ) : (
               <>
                 <p>
-                  Welcome to <strong>Pharma SocII</strong> (“Platform”), operated by Pharma SocII (“we, our, us”). These Terms of Use (“Terms”) govern your access to and use of the Platform.
+                  Welcome to Pharma SocII (“Platform”), operated by Pharma SocII (“we, our, us”). These Terms of Use (“Terms”) govern your access to and use of the Platform.
                 </p>
 
             <section className="space-y-3">
@@ -86,7 +86,7 @@ export default function TermsOfUse() {
                 </div>
               </div>
               <p className="pt-2">
-                You must be at least the <strong>age of majority</strong> in your jurisdiction to create any account. By registering, you consent to receive electronic communications from us (including notices under Section 16).
+                You must be at least the age of majority in your jurisdiction to create any account. By registering, you consent to receive electronic communications from us (including notices under Section 16).
               </p>
             </section>
 
@@ -95,7 +95,7 @@ export default function TermsOfUse() {
               <ul className="list-disc pl-5 space-y-2">
                 <li>You retain ownership of any intellectual property rights in content you post.</li>
                 <li>
-                  By posting or submitting content, you grant Pharma SocII a <strong>worldwide, non-exclusive, royalty-free, transferable, and sublicensable license</strong> to use, reproduce, modify, adapt, publish, translate, create derivative works from, distribute, publicly display, and publicly perform such content for the purposes of:
+                  By posting or submitting content, you grant Pharma SocII a worldwide, non-exclusive, royalty-free, transferable, and sublicensable license to use, reproduce, modify, adapt, publish, translate, create derivative works from, distribute, publicly display, and publicly perform such content for the purposes of:
                   <ul className="list-circle pl-6 mt-1 space-y-1 text-muted-foreground">
                     <li>Operating and maintaining the Platform,</li>
                     <li>Improving and developing new features, and</li>
@@ -103,7 +103,7 @@ export default function TermsOfUse() {
                   </ul>
                 </li>
                 <li>You are solely responsible for the content you post and for ensuring you have the necessary rights to share it.</li>
-                <li>Community posts are <strong>public and permanent</strong>; while moderation or technical removals may occur, copies may persist in backups and logs.</li>
+                <li>Community posts are public and permanent; while moderation or technical removals may occur, copies may persist in backups and logs.</li>
               </ul>
             </section>
 
@@ -163,11 +163,11 @@ export default function TermsOfUse() {
             <section className="space-y-3">
               <h2 className="text-xl font-bold text-foreground">7. Regulatory, Compliance & Life Sciences Discussions</h2>
               <ul className="list-disc pl-5 space-y-2">
-                <li>Discussions on regulatory, medical, legal, compliance, or <strong>any other life sciences–related topics</strong> reflect the personal opinions and experiences of users, not Pharma SocII.</li>
+                <li>Discussions on regulatory, medical, legal, compliance, or any other life sciences–related topics reflect the personal opinions and experiences of users, not Pharma SocII.</li>
                 <li>Pharma SocII does not monitor, verify, endorse, or guarantee the accuracy, completeness, or reliability of such content.</li>
                 <li>Nothing on the Platform constitutes medical advice, legal advice, compliance guidance, or other professional advice. You should not rely on any content as a substitute for consultation with qualified professionals.</li>
                 <li>You are solely responsible for evaluating and relying on information obtained through the Platform. Pharma SocII disclaims all liability for decisions made or actions taken based on such content.</li>
-                <li>Content is intended for <strong>general informational and community-building purposes only</strong>.</li>
+                <li>Content is intended for general informational and community-building purposes only.</li>
               </ul>
             </section>
 
@@ -175,16 +175,16 @@ export default function TermsOfUse() {
               <h2 className="text-xl font-bold text-foreground">8. Subscriptions; Renewals; Cancellation</h2>
               <ul className="list-disc pl-5 space-y-2">
                 <li>
-                  <strong>Pricing & Taxes:</strong> Subscription fees are charged in U.S. dollars unless otherwise specified, and are exclusive of applicable taxes. Taxes may be applied based on your billing information and applicable law. If you provide valid tax identification or exemption information where legally recognized, taxes may not be charged. You are solely responsible for any taxes, duties, or charges that may apply.
+                  Pricing & Taxes: Subscription fees are charged in U.S. dollars unless otherwise specified, and are exclusive of applicable taxes. Taxes may be applied based on your billing information and applicable law. If you provide valid tax identification or exemption information where legally recognized, taxes may not be charged. You are solely responsible for any taxes, duties, or charges that may apply.
                 </li>
                 <li>
-                  <strong>Automatic Renewal:</strong> Subscriptions renew automatically at the end of each billing period unless cancelled before renewal.
+                  Automatic Renewal: Subscriptions renew automatically at the end of each billing period unless cancelled before renewal.
                 </li>
                 <li>
-                  <strong>Cancellation & Refunds:</strong> You may cancel at any time through account settings or by contacting support. Cancellation is effective at the end of the current billing period. All fees are non-refundable, including if your account is suspended or terminated.
+                  Cancellation & Refunds: You may cancel at any time through account settings or by contacting support. Cancellation is effective at the end of the current billing period. All fees are non-refundable, including if your account is suspended or terminated.
                 </li>
                 <li>
-                  <strong>Price Changes:</strong> We may modify subscription fees with reasonable advance notice before your next billing cycle.
+                  Price Changes: We may modify subscription fees with reasonable advance notice before your next billing cycle.
                 </li>
               </ul>
             </section>
@@ -204,11 +204,11 @@ export default function TermsOfUse() {
             <section className="space-y-3">
               <h2 className="text-xl font-bold text-foreground">10. Disclaimer</h2>
               <ul className="list-disc pl-5 space-y-2">
-                <li>The Platform and all content, features, and services are provided on an <strong>“AS IS” and “AS AVAILABLE” basis</strong>, without warranties of any kind. Access may be interrupted, suspended, or discontinued without notice.</li>
+                <li>The Platform and all content, features, and services are provided on an “AS IS” and “AS AVAILABLE” basis, without warranties of any kind. Access may be interrupted, suspended, or discontinued without notice.</li>
                 <li>The views expressed by users are their own and do not reflect the views of Pharma SocII. We do not endorse any user content, nor do we offer medical, legal, compliance, or other professional advice through the Platform.</li>
                 <li>We disclaim all warranties, express or implied, including but not limited to merchantability, fitness for a particular purpose, accuracy, availability, security, and non-infringement.</li>
                 <li>We do not guarantee that the Platform or its content will always meet your requirements or expectations, or that access will be uninterrupted, timely, secure, or error-free. While we take reasonable measures to protect the Platform, we do not warrant that it will be free from defects, viruses, or harmful code.</li>
-                <li>Nothing in this Disclaimer affects any <strong>non-waivable statutory rights</strong> that may apply under local law.</li>
+                <li>Nothing in this Disclaimer affects any non-waivable statutory rights that may apply under local law.</li>
               </ul>
             </section>
 
@@ -216,19 +216,19 @@ export default function TermsOfUse() {
               <h2 className="text-xl font-bold text-foreground">11. Intellectual Property (IP) & Notices</h2>
               <ul className="list-disc pl-5 space-y-2">
                 <li>
-                  <strong>Our IP:</strong> The Platform and all related materials — including software, design, databases, compilations, features, functionality, trademarks, logos, and content provided by us — are the property of Pharma SocII or our licensors and are protected by intellectual property laws. Except as expressly permitted under these Terms, no license or right is granted to you in or to our IP.
+                  Our IP: The Platform and all related materials — including software, design, databases, compilations, features, functionality, trademarks, logos, and content provided by us — are the property of Pharma SocII or our licensors and are protected by intellectual property laws. Except as expressly permitted under these Terms, no license or right is granted to you in or to our IP.
                 </li>
                 <li>
-                  <strong>User Restrictions:</strong> You may not copy, reproduce, distribute, display, or create derivative works from Platform materials, except as expressly permitted by these Terms, for personal use, or with our prior written consent.
+                  User Restrictions: You may not copy, reproduce, distribute, display, or create derivative works from Platform materials, except as expressly permitted by these Terms, for personal use, or with our prior written consent.
                 </li>
                 <li>
-                  <strong>Infringement Notices:</strong> If you believe content on the Platform infringes your intellectual property rights, you may notify us at <a href="mailto:legal@pharmasocii.com" className="text-primary hover:underline">legal@pharmasocii.com</a>. Your notice should include sufficient detail to identify the content at issue, the rights you claim, and your contact information. We may, at our discretion, remove or disable access to the identified content and may notify the user who posted it.
+                  Infringement Notices: If you believe content on the Platform infringes your intellectual property rights, you may notify us at <a href="mailto:legal@pharmasocii.com" className="text-primary hover:underline">legal@pharmasocii.com</a>. Your notice should include sufficient detail to identify the content at issue, the rights you claim, and your contact information. We may, at our discretion, remove or disable access to the identified content and may notify the user who posted it.
                 </li>
                 <li>
-                  <strong>Repeat Infringers:</strong> Accounts of users who repeatedly post infringing content may be suspended or terminated.
+                  Repeat Infringers: Accounts of users who repeatedly post infringing content may be suspended or terminated.
                 </li>
                 <li>
-                  <strong>No Responsibility Until Notice:</strong> We are not responsible for infringing content posted by users unless and until we receive a valid notice and have had a reasonable opportunity to act.
+                  No Responsibility Until Notice: We are not responsible for infringing content posted by users unless and until we receive a valid notice and have had a reasonable opportunity to act.
                 </li>
               </ul>
             </section>
@@ -248,16 +248,16 @@ export default function TermsOfUse() {
               <p>To the maximum extent permitted by applicable law:</p>
               <ul className="list-disc pl-5 space-y-2">
                 <li>
-                  <strong>Exclusions:</strong> Pharma SocII shall not be liable for any indirect, incidental, consequential, special, or exemplary damages, including without limitation lost profits, lost opportunities, reputational harm, data loss, or business interruption, even if advised of the possibility of such damages.
+                  Exclusions: Pharma SocII shall not be liable for any indirect, incidental, consequential, special, or exemplary damages, including without limitation lost profits, lost opportunities, reputational harm, data loss, or business interruption, even if advised of the possibility of such damages.
                 </li>
                 <li>
-                  <strong>Aggregate Cap:</strong> Pharma SocII's total liability for any claims arising out of or relating to the Platform shall not exceed CAD $100, regardless of the form of action or number of claims.
+                  Aggregate Cap: Pharma SocII's total liability for any claims arising out of or relating to the Platform shall not exceed CAD $100, regardless of the form of action or number of claims.
                 </li>
                 <li>
-                  <strong>Community-Only Use:</strong> If you use the Platform solely for free community access without paying fees, you acknowledge that Pharma SocII shall have no liability to you.
+                  Community-Only Use: If you use the Platform solely for free community access without paying fees, you acknowledge that Pharma SocII shall have no liability to you.
                 </li>
                 <li>
-                  <strong>Scope:</strong> These limitations apply to all legal theories of liability (including contract, tort, negligence, equity, and statutory claims), except to the extent such limitations are prohibited by applicable law.
+                  Scope: These limitations apply to all legal theories of liability (including contract, tort, negligence, equity, and statutory claims), except to the extent such limitations are prohibited by applicable law.
                 </li>
               </ul>
             </section>
@@ -266,13 +266,13 @@ export default function TermsOfUse() {
               <h2 className="text-xl font-bold text-foreground">14. Termination, Suspension & Effect</h2>
               <ul className="list-disc pl-5 space-y-2">
                 <li>
-                  <strong>Our Rights:</strong> Pharma SocII may suspend or terminate your access to the Platform at any time, including if we reasonably believe you have violated these Terms, applicable law, or engaged in conduct that may harm the Platform, other users, or Pharma SocII. We will provide notice where reasonable, but immediate suspension may occur if necessary to protect the Platform or its users.
+                  Our Rights: Pharma SocII may suspend or terminate your access to the Platform at any time, including if we reasonably believe you have violated these Terms, applicable law, or engaged in conduct that may harm the Platform, other users, or Pharma SocII. We will provide notice where reasonable, but immediate suspension may occur if necessary to protect the Platform or its users.
                 </li>
                 <li>
-                  <strong>Effect of Termination:</strong> Upon termination, your right to access and use the Platform will cease immediately. Pharma SocII may, but is not obligated to, retain or remove any User Content you submitted.
+                  Effect of Termination: Upon termination, your right to access and use the Platform will cease immediately. Pharma SocII may, but is not obligated to, retain or remove any User Content you submitted.
                 </li>
                 <li>
-                  <strong>Survival:</strong> Licenses you granted to Pharma SocII will continue with respect to copies already made or used in connection with the Platform. Any sections of these Terms which by their nature should survive termination (including Intellectual Property, Limitation of Liability, Indemnity, and Dispute Resolution) shall remain in effect.
+                  Survival: Licenses you granted to Pharma SocII will continue with respect to copies already made or used in connection with the Platform. Any sections of these Terms which by their nature should survive termination (including Intellectual Property, Limitation of Liability, Indemnity, and Dispute Resolution) shall remain in effect.
                 </li>
               </ul>
             </section>
@@ -303,9 +303,9 @@ export default function TermsOfUse() {
             <section className="space-y-3">
               <h2 className="text-xl font-bold text-foreground">17. Contact for Privacy & Legal Notices</h2>
               <ul className="list-disc pl-5 space-y-1.5">
-                <li><strong>Contact:</strong> <a href="mailto:legal@pharmasocii.com" className="text-primary hover:underline">legal@pharmasocii.com</a></li>
-                <li><strong>Primary Method:</strong> Email is the primary method for privacy and legal notices.</li>
-                <li><strong>Acknowledgment:</strong> Notices sent to this address will be deemed received when we acknowledge them by reply. If no acknowledgment is sent, notices will nevertheless be deemed received thirty (30) days after delivery to the above address.</li>
+                <li>Contact: <a href="mailto:legal@pharmasocii.com" className="text-primary hover:underline">legal@pharmasocii.com</a></li>
+                <li>Primary Method: Email is the primary method for privacy and legal notices.</li>
+                <li>Acknowledgment: Notices sent to this address will be deemed received when we acknowledge them by reply. If no acknowledgment is sent, notices will nevertheless be deemed received thirty (30) days after delivery to the above address.</li>
               </ul>
             </section>
 
@@ -320,16 +320,16 @@ export default function TermsOfUse() {
               <h2 className="text-xl font-bold text-foreground">19. Governing Law & Dispute Resolution</h2>
               <ul className="list-disc pl-5 space-y-2">
                 <li>
-                  <strong>Governing Law:</strong> These Terms shall be governed by and construed in accordance with the laws of the Province of Ontario and the applicable federal laws of Canada, without regard to conflict-of-law principles.
+                  Governing Law: These Terms shall be governed by and construed in accordance with the laws of the Province of Ontario and the applicable federal laws of Canada, without regard to conflict-of-law principles.
                 </li>
                 <li>
-                  <strong>Mediation First:</strong> The parties shall attempt in good faith to resolve any dispute, controversy, or claim arising out of or relating to these Terms through confidential mediation in Ontario, Canada. Mediation should begin within a reasonable period (typically 30–60 days) after notice of dispute.
+                  Mediation First: The parties shall attempt in good faith to resolve any dispute, controversy, or claim arising out of or relating to these Terms through confidential mediation in Ontario, Canada. Mediation should begin within a reasonable period (typically 30–60 days) after notice of dispute.
                 </li>
                 <li>
-                  <strong>Arbitration:</strong> If the dispute is not resolved through mediation, it shall be finally resolved by binding arbitration under Ontario’s <em>Arbitration Act, 1991</em>. The seat of arbitration shall be Ontario, Canada, the proceedings shall be conducted in English, and the arbitrator’s decision shall be final and binding.
+                  Arbitration: If the dispute is not resolved through mediation, it shall be finally resolved by binding arbitration under Ontario’s <em>Arbitration Act, 1991</em>. The seat of arbitration shall be Ontario, Canada, the proceedings shall be conducted in English, and the arbitrator’s decision shall be final and binding.
                 </li>
                 <li>
-                  <strong>Court Relief Exception:</strong> Notwithstanding the foregoing, either party may seek temporary or injunctive relief in a court of competent jurisdiction where necessary to protect intellectual property or confidential information.
+                  Court Relief Exception: Notwithstanding the foregoing, either party may seek temporary or injunctive relief in a court of competent jurisdiction where necessary to protect intellectual property or confidential information.
                 </li>
               </ul>
             </section>
@@ -338,13 +338,13 @@ export default function TermsOfUse() {
               <h2 className="text-xl font-bold text-foreground">20. Notices</h2>
               <ul className="list-disc pl-5 space-y-2">
                 <li>
-                  <strong>Delivery:</strong> Pharma SocII may provide notices to you by email, through in-Platform notifications, or by posting updates on the Platform.
+                  Delivery: Pharma SocII may provide notices to you by email, through in-Platform notifications, or by posting updates on the Platform.
                 </li>
                 <li>
-                  <strong>Responsibility:</strong> You are responsible for keeping your account contact details accurate and current.
+                  Responsibility: You are responsible for keeping your account contact details accurate and current.
                 </li>
                 <li>
-                  <strong>Deemed Receipt:</strong> Notices sent by email shall be deemed received on the date sent, and notices provided through the Platform shall be deemed received on the date they are made available to you.
+                  Deemed Receipt: Notices sent by email shall be deemed received on the date sent, and notices provided through the Platform shall be deemed received on the date they are made available to you.
                 </li>
               </ul>
             </section>

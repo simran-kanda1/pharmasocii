@@ -106,6 +106,7 @@ export function formatCategoryDisplayLine(
 
   for (const mainLabel of mainLabels) {
     const mainNode = mains.find((m) => m.label === mainLabel);
+    if (!mainNode && mains.length) continue;
     const bracket: string[] = [];
 
     if (subSubLabels.length && mainNode) {

@@ -412,12 +412,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
               label: `${plan.badge}${groupConfig.hasAnnualToggle ? " (Monthly)" : ""} - $${plan.monthlyPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${groupConfig.hasAnnualToggle ? "" : "/mo"}`
             });
           }
-          if (plan.stripeYearlyId && groupConfig.hasAnnualToggle) {
-            options.push({
-              value: plan.stripeYearlyId,
-              label: `${plan.badge} (Yearly) - $${plan.yearlyTotalPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-            });
-          }
+          // Yearly plans are hidden here: admin-created plans run for the chosen trial period.
         }
         return options;
       }
@@ -430,10 +425,6 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
           { value: 'standard_mo', label: 'Standard (Monthly) - $200.00' },
           { value: 'premium_mo', label: 'Premium (Monthly) - $400.00' },
           { value: 'premium_plus_mo', label: 'Premium Plus (Monthly) - $1,000.00' },
-          { value: 'basic_yr', label: 'Basic (Yearly) - $1,080.00' },
-          { value: 'standard_yr', label: 'Standard (Yearly) - $2,184.00' },
-          { value: 'premium_yr', label: 'Premium (Yearly) - $4,320.00' },
-          { value: 'premium_plus_yr', label: 'Premium Plus (Yearly) - $10,800.00' },
         ];
       case 'events':
         return [
@@ -669,8 +660,6 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
     const catDict = getCategoriesForGroup(formData.selectedGroup);
     if (!catDict) return null;
 
-    const isBusinessGroup = groupKey === "business_offerings";
-
     return Object.entries(catDict).sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" })).map(([cat, subs]) => {
       const hasSubs = subs.length > 0;
       const isExpanded = expandedCategories.includes(cat);
@@ -678,7 +667,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
 
       const isAnySubSelected = hasSubs && subs.some((entry) => {
         const subLabel = getSubLabel(entry);
-        const isNested = isBusinessGroup && hasSubSub(entry);
+        const isNested = hasSubSub(entry);
         const compositeSubKey = `${cat} > ${subLabel}`;
         if (selectedSubcategories.includes(compositeSubKey)) return true;
         if (isNested && entry.subSubcategories) {
@@ -717,7 +706,7 @@ export function AdminAddPartner({ onCancel, onSuccess }: { onCancel: () => void;
             <div className="ml-8 pl-3 border-l-2 border-green-500/30 space-y-1 mb-2">
               {[...(subs || [])].sort((a, b) => getSubLabel(a).localeCompare(getSubLabel(b), undefined, { sensitivity: "base" })).map((entry: SubcategoryEntry) => {
                 const subLabel = getSubLabel(entry);
-                const isNested = isBusinessGroup && hasSubSub(entry);
+                const isNested = hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
                 const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);

@@ -9,7 +9,7 @@ import { onAuthStateChanged, signOut, updatePassword, EmailAuthProvider, reauthe
 import { API_BASE_URL } from "@/apiConfig";
 import { changePartnerPrimaryEmail } from "@/lib/changePartnerPrimaryEmail";
 import { notifyPasswordChanged } from "@/lib/adminCommunityCallables";
-import { buildDisplayCategoryFields, sanitizeLowestLevelSelections, upgradeLegacySelections } from "@/lib/categorySelection";
+import { buildDisplayCategoryFields, sanitizeLowestLevelSelections, splitCurrentSelections } from "@/lib/categorySelection";
 import { isValidBusinessAddress } from "@/lib/addressValidation";
 import { getPasswordPolicyChecks, isPasswordPolicyValid, PASSWORD_POLICY_ERROR_MESSAGE } from "@/lib/passwordPolicy";
 import { formatPartnerTransaction, sortPartnerTransactionsNewestFirst, type PartnerTransactionRow } from "@/lib/partnerTransactions";
@@ -4284,14 +4284,26 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
     const isCategoryLimitReached = maxCategories !== -1 && categoryCount >= maxCategories;
     const { getCategoriesForGroup } = useDirectoryCategories();
     // Rewrite older parent-less values into full paths so the right boxes show as ticked.
+    // Categories that no longer exist are left out of the form but stay saved on the listing.
     const editCatDict = getCategoriesForGroup(listingGroup);
+    const retiredCategoriesRef = useRef({
+        selectedCategories: [] as string[],
+        selectedSubcategories: [] as string[],
+        selectedSubSubcategories: [] as string[],
+    });
     useEffect(() => {
         if (!editCatDict) return;
-        const upgraded = upgradeLegacySelections(editCatDict as any, selectedCategories, selectedSubcategories, selectedSubSubcategories);
-        if (upgraded.changed) {
-            setSelectedSubcategories(upgraded.selectedSubcategories);
-            setSelectedSubSubcategories(upgraded.selectedSubSubcategories);
-        }
+        const held = retiredCategoriesRef.current;
+        const { current, retired } = splitCurrentSelections(
+            editCatDict as any,
+            [...selectedCategories, ...held.selectedCategories],
+            [...selectedSubcategories, ...held.selectedSubcategories],
+            [...selectedSubSubcategories, ...held.selectedSubSubcategories],
+        );
+        retiredCategoriesRef.current = retired;
+        setSelectedCategories(current.selectedCategories);
+        setSelectedSubcategories(current.selectedSubcategories);
+        setSelectedSubSubcategories(current.selectedSubSubcategories);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [editCatDict]);
 
@@ -4429,8 +4441,6 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
     function renderCategoryTree() {
         const catDict = getCategoriesForGroup(listingGroup);
         if (!catDict) return null;
-        const isBusinessGroup = listingGroup === "business_offerings";
-
         return Object.entries(catDict).sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" })).map(([cat, subs]) => {
             const hasSubs = subs.length > 0;
             const isExpanded = expandedCategories.includes(cat);
@@ -4438,7 +4448,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
 
             const isAnySubSelected = hasSubs && subs.some((entry) => {
                 const subLabel = getSubLabel(entry);
-                const isNested = isBusinessGroup && hasSubSub(entry);
+                const isNested = hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
                 if (selectedSubcategories.includes(compositeSubKey)) return true;
                 if (isNested && entry.subSubcategories) {
@@ -4473,7 +4483,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                         <div className="ml-8 pl-3 border-l-2 border-green-500/30 space-y-1 mb-2">
                             {[...(subs || [])].sort((a, b) => getSubLabel(a).localeCompare(getSubLabel(b), undefined, { sensitivity: "base" })).map((entry: SubcategoryEntry) => {
                                 const subLabel = getSubLabel(entry);
-                                const isNested = isBusinessGroup && hasSubSub(entry);
+                                const isNested = hasSubSub(entry);
                                 const compositeSubKey = `${cat} > ${subLabel}`;
                                 const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);
@@ -4487,7 +4497,7 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
                                             ) : <span className="w-3.5 h-3.5 flex-shrink-0" />}
                                             <Checkbox
                                                 id={`edit-sub-${cat}-${subLabel}`}
-                                                checked={isNested ? (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
+                                                checked={isNested ? isSubChecked || (entry.subSubcategories || []).some((ss: string) => selectedSubSubcategories.includes(`${cat} > ${subLabel} > ${ss}`)) : isSubChecked}
                                                 onCheckedChange={() => toggleSubcategorySelection(cat, subLabel, isNested || false)}
                                                 disabled={!isNested && !isSubChecked && isCategoryLimitReached}
                                                 className={isSubChecked ? "data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600" : ""}
@@ -5173,9 +5183,9 @@ function EditListingModal({ listing, planConfig, isUpgradeFlow = false, targetEv
 
                             const sanitizedSelections = sanitizeLowestLevelSelections(
                                 getCategoriesForGroup(listingGroup) as any,
-                                selectedCategories,
-                                selectedSubcategories,
-                                selectedSubSubcategories
+                                [...selectedCategories, ...retiredCategoriesRef.current.selectedCategories],
+                                [...selectedSubcategories, ...retiredCategoriesRef.current.selectedSubcategories],
+                                [...selectedSubSubcategories, ...retiredCategoriesRef.current.selectedSubSubcategories]
                             );
                             const categoryDisplayFields = buildDisplayCategoryFields(
                                 getCategoriesForGroup(listingGroup) as any,

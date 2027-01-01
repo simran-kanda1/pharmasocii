@@ -848,8 +848,6 @@ export default function CompleteProfile() {
         const catDict = getCategoriesForGroup(formData.group);
         if (!catDict) return null;
 
-        const isBusinessGroup = formData.group === "business_offerings";
-
         return Object.entries(catDict).sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" })).map(([cat, subs]) => {
             const hasSubs = subs.length > 0;
             const isExpanded = expandedCategories.includes(cat);
@@ -857,7 +855,7 @@ export default function CompleteProfile() {
 
             const isAnySubSelected = hasSubs && subs.some((entry) => {
                 const subLabel = getSubLabel(entry);
-                const isNested = isBusinessGroup && hasSubSub(entry);
+                const isNested = hasSubSub(entry);
                 const compositeSubKey = `${cat} > ${subLabel}`;
                 if (selectedSubcategories.includes(compositeSubKey)) return true;
                 if (isNested && entry.subSubcategories) {
@@ -896,7 +894,7 @@ export default function CompleteProfile() {
                         <div className="ml-8 pl-3 border-l-2 border-green-500/30 space-y-1 mb-2">
                             {[...(subs || [])].sort((a, b) => getSubLabel(a).localeCompare(getSubLabel(b), undefined, { sensitivity: "base" })).map((entry: SubcategoryEntry) => {
                                 const subLabel = getSubLabel(entry);
-                                const isNested = isBusinessGroup && hasSubSub(entry);
+                                const isNested = hasSubSub(entry);
                                 const compositeSubKey = `${cat} > ${subLabel}`;
                                 const isSubChecked = selectedSubcategories.includes(compositeSubKey);
                                 const isSubExpanded = expandedSubcategories.includes(compositeSubKey) || expandedSubcategories.includes(subLabel);

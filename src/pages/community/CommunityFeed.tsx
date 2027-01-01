@@ -24,7 +24,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { Search, Tag, Globe, Link2, ImageIcon, MessageSquarePlus, X } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { CommunityFilterSidebar } from "@/components/community/CommunityFilterSidebar";
-import { postMatchesFilterKeys } from "@/lib/communityCategoryDisplay";
+import { currentPostCategories, isCurrentFilterKey, postMatchesFilterKeys } from "@/lib/communityCategoryDisplay";
 import { CommunityMemberSidebar, type CommunityView } from "@/components/community/CommunityMemberSidebar";
 import { CommunityMemberPanels } from "@/components/community/CommunityMemberPanels";
 import { CreatePostModal, type CreatePostModalAction } from "@/components/community/CreatePostModal";
@@ -177,6 +177,15 @@ export default function CommunityFeed() {
     return () => window.clearTimeout(t);
   }, [user?.uid, hasMemberProfile, selectedCountries, selectedFilterKeys]);
 
+  // Saved filters for categories that no longer exist are ignored.
+  useEffect(() => {
+    if (categoriesLoading) return;
+    const current = selectedFilterKeys.filter((k) => isCurrentFilterKey(categoryDoc, k));
+    if (current.length === selectedFilterKeys.length) return;
+    skipNextFilterSaveRef.current = true;
+    setSelectedFilterKeys(current);
+  }, [categoriesLoading, categoryDoc, selectedFilterKeys]);
+
   const removeCountryFilter = useCallback((country: string) => {
     setSelectedCountries((prev) => prev.filter((c) => c !== country));
   }, []);
@@ -305,12 +314,13 @@ export default function CommunityFeed() {
     if (!s) return posts;
     return posts.filter((p) => {
       const matchTitle = String(p.title || "").toLowerCase().includes(s);
-      const matchMain = ((p.mainCategories as string[] | undefined) || []).some((c) => String(c).toLowerCase().includes(s));
-      const matchSub = ((p.subCategories as string[] | undefined) || []).some((c) => String(c).toLowerCase().includes(s));
-      const matchSubSub = ((p.subSubCategories as string[] | undefined) || []).some((c) => String(c).toLowerCase().includes(s));
+      const cats = currentPostCategories(categoryDoc, p as { mainCategories?: string[]; subCategories?: string[]; subSubCategories?: string[] });
+      const matchMain = cats.mainCategories.some((c) => String(c).toLowerCase().includes(s));
+      const matchSub = cats.subCategories.some((c) => String(c).toLowerCase().includes(s));
+      const matchSubSub = cats.subSubCategories.some((c) => String(c).toLowerCase().includes(s));
       return matchTitle || matchMain || matchSub || matchSubSub;
     });
-  }, [posts, search]);
+  }, [posts, search, categoryDoc]);
 
   const sidebarFiltered = useMemo(() => {
     let list = textFiltered;

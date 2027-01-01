@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
  *  - "1. Title" lines become section headings ("2a. Title" becomes a sub-heading)
  *  - "1.<tab>Item" lines become a numbered list, indented
  *  - "•<tab>Item" lines become bullets, indented; bullets under a numbered item are indented one more level
- *  - "Label: text" at the start of a bullet shows the label in bold
+ *  - "Label: text" at the start of a bullet shows the label in bold, unless plainLabels is set
  * If the saved text already contains HTML tags, it is rendered as HTML.
  */
 
@@ -104,7 +104,7 @@ function withLabel(text: string): ReactNode {
   return text;
 }
 
-function renderBlocks(blocks: Block[], depth = 0): ReactNode[] {
+function renderBlocks(blocks: Block[], plainLabels: boolean, depth = 0): ReactNode[] {
   return blocks.map((b, i) => {
     switch (b.kind) {
       case "h2":
@@ -125,7 +125,7 @@ function renderBlocks(blocks: Block[], depth = 0): ReactNode[] {
         return (
           <ul key={i} className={`${depth > 0 ? "list-[circle]" : "list-disc"} pl-6 md:pl-8 space-y-2 marker:text-primary`}>
             {b.items.map((item, j) => (
-              <li key={j} className="pl-1">{withLabel(item)}</li>
+              <li key={j} className="pl-1">{plainLabels ? item : withLabel(item)}</li>
             ))}
           </ul>
         );
@@ -135,7 +135,7 @@ function renderBlocks(blocks: Block[], depth = 0): ReactNode[] {
             {b.items.map((item, j) => (
               <li key={j} className="pl-1">
                 <span className={item.children.length ? "font-semibold text-foreground" : ""}>{item.text}</span>
-                {item.children.length > 0 && <div className="mt-2 space-y-2">{renderBlocks(item.children, depth + 1)}</div>}
+                {item.children.length > 0 && <div className="mt-2 space-y-2">{renderBlocks(item.children, plainLabels, depth + 1)}</div>}
               </li>
             ))}
           </ol>
@@ -146,11 +146,12 @@ function renderBlocks(blocks: Block[], depth = 0): ReactNode[] {
   });
 }
 
-export function PolicyText({ text }: { text: string }) {
+export function PolicyText({ text, plainLabels = false }: { text: string; plainLabels?: boolean }) {
   if (looksLikeHtml(text)) {
-    return <div className="space-y-4 policy-html" dangerouslySetInnerHTML={{ __html: text }} />;
+    const html = plainLabels ? text.replace(/<\/?(strong|b)\b[^>]*>/gi, "") : text;
+    return <div className="space-y-4 policy-html" dangerouslySetInnerHTML={{ __html: html }} />;
   }
-  return <div className="space-y-4">{renderBlocks(parse(text))}</div>;
+  return <div className="space-y-4">{renderBlocks(parse(text), plainLabels)}</div>;
 }
 
 export default PolicyText;
